@@ -1,0 +1,1613 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智能垃圾分类 · 云端监控</title>
+<style>
+  :root {
+    --bg: #060a12;
+    --bg-2: #0a1120;
+    --panel: rgba(255, 255, 255, 0.045);
+    --panel-strong: rgba(255, 255, 255, 0.075);
+    --line: rgba(255, 255, 255, 0.10);
+    --line-strong: rgba(255, 255, 255, 0.18);
+    --text: #e6edf7;
+    --muted: #93a1b5;
+    --faint: #5f6b7d;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --blue: #4c8dff;
+    --radius: 18px;
+    --font-num: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Consolas", monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { min-height: 100%; }
+
+  body {
+    margin: 0;
+    padding: 0 22px 46px;
+    background:
+      radial-gradient(1200px 600px at 50% -20%, rgba(76, 141, 255, .14), transparent 62%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei",
+                 "PingFang SC", "Noto Sans SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  /* 背景：极光光斑 + 细网格，纯 CSS */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -25%;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(620px 420px at 15% 20%, rgba(76, 141, 255, .30), transparent 62%),
+      radial-gradient(560px 400px at 82% 12%, rgba(34, 211, 238, .20), transparent 62%),
+      radial-gradient(720px 520px at 72% 92%, rgba(52, 211, 153, .14), transparent 62%),
+      radial-gradient(520px 420px at 22% 88%, rgba(139, 92, 246, .16), transparent 62%);
+    filter: blur(30px);
+    animation: aurora 24s ease-in-out infinite alternate;
+  }
+
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, .028) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, .028) 1px, transparent 1px);
+    background-size: 46px 46px;
+    -webkit-mask-image: radial-gradient(ellipse 80% 65% at 50% 28%, #000 30%, transparent 76%);
+    mask-image: radial-gradient(ellipse 80% 65% at 50% 28%, #000 30%, transparent 76%);
+    opacity: .75;
+  }
+
+  @keyframes aurora {
+    0%   { transform: translate3d(-2%, -1%, 0) scale(1); }
+    50%  { transform: translate3d(2%, 2%, 0) scale(1.06); }
+    100% { transform: translate3d(-1%, 1%, 0) scale(1.02); }
+  }
+
+  .wrap { max-width: 1180px; margin: 0 auto; position: relative; z-index: 1; }
+
+  /* ---------------- 顶栏 ---------------- */
+  header.top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    flex-wrap: wrap;
+    padding: 26px 4px 18px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 22px;
+    animation: fadeDown .6s cubic-bezier(.2, .7, .2, 1) backwards;
+  }
+
+  .brand { display: flex; align-items: center; gap: 12px; }
+
+  .brand .logo {
+    width: 40px; height: 40px;
+    border-radius: 13px;
+    background: linear-gradient(135deg, #4c8dff, #22d3ee);
+    display: grid; place-items: center;
+    font-size: 19px;
+    box-shadow: 0 10px 28px rgba(76, 141, 255, .45), inset 0 1px 0 rgba(255, 255, 255, .35);
+    animation: logoPulse 4s ease-in-out infinite;
+  }
+
+  @keyframes logoPulse {
+    50% {
+      box-shadow: 0 14px 38px rgba(34, 211, 238, .45), inset 0 1px 0 rgba(255, 255, 255, .4);
+      transform: translateY(-1px);
+    }
+  }
+
+  .brand h1 {
+    font-size: 19px;
+    margin: 0;
+    letter-spacing: .3px;
+    font-weight: 650;
+    background: linear-gradient(90deg, #f2f7ff, #9fc3ff);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .brand p { margin: 3px 0 0; font-size: 12px; color: var(--muted); letter-spacing: .4px; }
+
+  .meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .04);
+    backdrop-filter: blur(8px);
+    font-size: 12.5px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .dot.on   { background: var(--green); box-shadow: 0 0 0 4px rgba(52, 211, 153, .15); }
+  .dot.off  { background: var(--red);   box-shadow: 0 0 0 4px rgba(248, 113, 113, .15); }
+  .dot.wait { background: var(--amber); animation: pulse 1.2s infinite; }
+
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  .badge {
+    padding: 4px 9px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    letter-spacing: .3px;
+    background: rgba(251, 191, 36, .13);
+    color: #fcd34d;
+    border: 1px solid rgba(251, 191, 36, .25);
+  }
+
+  .badge.mock {
+    background: rgba(76, 141, 255, .15);
+    color: #93c5fd;
+    border-color: rgba(76, 141, 255, .3);
+  }
+
+  /* ---------------- 通用按钮 ---------------- */
+  button {
+    position: relative;
+    overflow: hidden;
+    font: inherit;
+    cursor: pointer;
+    border-radius: 11px;
+    padding: 9px 16px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, .05);
+    color: var(--text);
+    transition: transform .16s ease, border-color .16s ease,
+                background .16s ease, box-shadow .16s ease, filter .16s ease;
+    white-space: nowrap;
+  }
+
+  button:hover:not(:disabled) {
+    border-color: var(--line-strong);
+    background: rgba(255, 255, 255, .09);
+    transform: translateY(-1px);
+  }
+
+  button:active:not(:disabled) { transform: translateY(0) scale(.99); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button:focus-visible { outline: 2px solid rgba(120, 170, 255, .6); outline-offset: 2px; }
+
+  button.primary {
+    background: linear-gradient(180deg, #5c9dff, #3b76e2 60%, #2f63c7);
+    border-color: rgba(140, 180, 255, .55);
+    box-shadow: 0 10px 22px rgba(59, 118, 226, .32), inset 0 1px 0 rgba(255, 255, 255, .3);
+  }
+
+  button.primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .28) 48%, transparent 66%);
+    transform: translateX(-130%);
+    transition: transform .55s ease;
+    pointer-events: none;
+  }
+
+  button.primary:hover:not(:disabled)::after { transform: translateX(130%); }
+
+  button.primary:hover:not(:disabled) {
+    box-shadow: 0 14px 30px rgba(59, 118, 226, .45), inset 0 1px 0 rgba(255, 255, 255, .35);
+    filter: brightness(1.05);
+  }
+
+  button.danger {
+    border-color: rgba(248, 113, 113, .38);
+    color: #fca5a5;
+    background: rgba(248, 113, 113, .08);
+  }
+
+  button.ghost { background: transparent; color: var(--muted); }
+
+  /* ---------------- 二维码 ---------------- */
+  .qr-pop {
+    position: fixed;
+    top: 80px;
+    right: 22px;
+    z-index: 50;
+    width: min(380px, calc(100vw - 32px));
+    max-height: calc(100vh - 110px);
+    overflow-y: auto;
+    padding: 16px;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    background: #121a2b;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .5);
+  }
+
+  .qr-pop[hidden] { display: none; }
+
+  .qr-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+
+  .qr-list { display: flex; flex-wrap: wrap; gap: 14px; }
+
+  .qr-item { flex: 1 1 130px; text-align: center; }
+
+  .qr-item img {
+    width: 140px;
+    height: 140px;
+    background: #fff;
+    border-radius: 8px;
+    padding: 6px;
+  }
+
+  .qr-item code {
+    display: block;
+    margin-top: 6px;
+    font-size: 11.5px;
+    color: var(--muted);
+    word-break: break-all;
+  }
+
+  .qr-empty { color: var(--faint); font-size: 12.5px; line-height: 1.8; }
+  .qr-empty code { color: var(--muted); }
+
+  /* ---------------- 大屏 ---------------- */
+  body.kiosk { padding-bottom: 16px; }
+
+  body.kiosk .tools,
+  body.kiosk .panel,
+  body.kiosk footer,
+  body.kiosk .meta .badge,
+  body.kiosk #qr-btn,
+  body.kiosk #kiosk-btn,
+  body.kiosk #refresh { display: none; }
+
+  body.kiosk .grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 22px;
+    margin-top: 10px;
+  }
+
+  body.kiosk .card { padding: 26px 24px; }
+  body.kiosk .pct { font-size: 62px; }
+  body.kiosk .actions { padding: 20px 24px; }
+  body.kiosk .alarm { font-size: 15px; }
+
+  .kiosk-exit {
+    display: none;
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 60;
+    padding: 10px 18px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, .65);
+    border: 1px solid var(--line);
+    color: var(--text);
+  }
+
+  body.kiosk .kiosk-exit { display: block; }
+
+  /* ---------------- 横幅 ---------------- */
+  .banner {
+    display: none;
+    margin-bottom: 18px;
+    padding: 13px 16px;
+    border-radius: 13px;
+    border: 1px solid rgba(248, 113, 113, .35);
+    background: rgba(248, 113, 113, .08);
+    color: #fecaca;
+    font-size: 13.5px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+  }
+
+  .banner.show { display: block; }
+  .banner strong { color: #fee2e2; }
+
+  /* ---------------- 卡片 ---------------- */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .card {
+    position: relative;
+    padding: 20px 20px 18px;
+    border-radius: var(--radius);
+    background:
+      radial-gradient(260px 170px at 0% 0%, var(--accent-soft, rgba(255, 255, 255, .06)), transparent 72%),
+      linear-gradient(180deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .022));
+    border: 1px solid var(--line);
+    overflow: hidden;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .07);
+    transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
+    animation: cardIn .62s cubic-bezier(.2, .7, .2, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 70ms);
+  }
+
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(18px) scale(.98); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent, var(--blue)), transparent);
+    opacity: .95;
+    filter: drop-shadow(0 0 6px var(--accent, var(--blue)));
+  }
+
+  .card:hover {
+    transform: translateY(-5px);
+    border-color: var(--line-strong);
+    box-shadow:
+      0 26px 60px rgba(0, 0, 0, .48),
+      0 0 0 1px var(--accent, var(--blue)),
+      0 0 42px -12px var(--accent, var(--blue));
+  }
+
+  .card.full {
+    border-color: rgba(248, 113, 113, .5);
+    box-shadow: 0 0 0 1px rgba(248, 113, 113, .16), 0 12px 30px rgba(248, 113, 113, .07);
+  }
+
+  .card.full .pct {
+    background: linear-gradient(180deg, #ffe2e2, #f87171 95%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .card.full::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    animation: fullPulse 2.2s ease-in-out infinite;
+  }
+
+  @keyframes fullPulse {
+    0%, 100% { box-shadow: inset 0 0 0 1px rgba(248, 113, 113, .25); }
+    50% { box-shadow: inset 0 0 0 1px rgba(248, 113, 113, .8), 0 0 28px rgba(248, 113, 113, .28); }
+  }
+
+  /* ---------------- 满溢告警 ---------------- */
+  .alarm {
+    display: none;
+    margin-bottom: 14px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    border: 1px solid rgba(251, 191, 36, .4);
+    background: rgba(251, 191, 36, .1);
+    color: #fde68a;
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+
+  .alarm.show { display: block; }
+
+  /* ---------------- 工具行 ---------------- */
+  .tools {
+    margin-top: 14px;
+    padding: 12px 18px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .tools input[type="number"] {
+    width: 76px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: rgba(0, 0, 0, .25);
+    color: var(--text);
+    font: inherit;
+  }
+
+  .tools .hint { margin-left: auto; color: var(--faint); font-size: 12px; }
+
+  /* ---------------- 照片墙 ---------------- */
+  .thumbs {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    padding: 14px 18px 18px;
+  }
+
+  .thumbs .empty { color: var(--faint); font-size: 12.5px; padding: 6px 0; }
+
+  .thumb {
+    position: relative;
+    flex: 0 0 112px;
+    height: 84px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    background: #000;
+    display: block;
+  }
+
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    opacity: .92;
+    transition: .15s ease;
+  }
+
+  .thumb:hover img { opacity: 1; transform: scale(1.04); }
+
+  .thumb span {
+    position: absolute;
+    left: 6px;
+    bottom: 5px;
+    font-size: 11px;
+    color: #e6edf7;
+    background: rgba(0, 0, 0, .55);
+    padding: 1px 6px;
+    border-radius: 6px;
+  }
+
+  /* ---------------- 趋势图 ---------------- */
+  .legend {
+    display: flex;
+    gap: 16px;
+    padding: 12px 18px 0;
+    font-size: 12px;
+    color: var(--muted);
+    flex-wrap: wrap;
+  }
+
+  .legend i {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+    margin-right: 5px;
+  }
+
+  .chart-wrap { padding: 10px 18px 18px; }
+
+  #chart { display: block; width: 100%; height: 210px; }
+
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+
+  .card h2 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: .2px; }
+
+  .card .en { font-size: 10.5px; letter-spacing: 1.3px; color: var(--faint); }
+
+  .chip {
+    font-size: 11.5px;
+    color: var(--muted);
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, .03);
+    white-space: nowrap;
+  }
+
+  .readout {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 16px 0 8px;
+  }
+
+  .level { display: flex; align-items: baseline; gap: 3px; margin: 0; }
+
+  .pct {
+    font-family: var(--font-num);
+    font-size: 58px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -2px;
+    font-variant-numeric: tabular-nums;
+    background: linear-gradient(180deg, #ffffff 15%, var(--accent, #9fc3ff) 130%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  .unit { font-size: 15px; color: var(--muted); margin-left: 2px; }
+
+  /* ---------------- 液体桶 ---------------- */
+  .bin-wrap {
+    position: relative;
+    flex: 0 0 64px;
+    width: 64px;
+    height: 104px;
+    margin-right: 2px;
+  }
+
+  .bin {
+    position: absolute;
+    inset: 0;
+    border-radius: 10px 10px 14px 14px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(0, 0, 0, .3));
+    border: 1px solid rgba(255, 255, 255, .16);
+    overflow: hidden;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 12px 26px rgba(0, 0, 0, .35);
+  }
+
+  .bin .liquid {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 0;
+    background: var(--liquid, #34d399);
+    opacity: .92;
+    box-shadow: inset 0 -18px 26px rgba(0, 0, 0, .35), 0 0 18px -4px var(--liquid, #34d399);
+    transition: height .85s cubic-bezier(.22, .61, .36, 1),
+                background .4s ease, box-shadow .4s ease;
+  }
+
+  .bin .liquid::before,
+  .bin .liquid::after {
+    content: "";
+    position: absolute;
+    left: -60%;
+    top: -150%;
+    width: 220%;
+    height: 220%;
+    border-radius: 42%;
+    background: rgba(255, 255, 255, .16);
+    animation: liquidSpin 9s linear infinite;
+  }
+
+  .bin .liquid::after {
+    border-radius: 46%;
+    opacity: .5;
+    animation-duration: 13s;
+    animation-direction: reverse;
+  }
+
+  .bin .shine {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg, rgba(255, 255, 255, .16), transparent 38%);
+    pointer-events: none;
+  }
+
+  .bin-lid {
+    position: absolute;
+    top: -6px;
+    left: -4px;
+    right: -4px;
+    height: 11px;
+    border-radius: 6px;
+    background: linear-gradient(180deg, #4d5f7d, #232d3f);
+    border: 1px solid rgba(255, 255, 255, .2);
+    transform-origin: 8% 100%;
+    transition: transform .55s cubic-bezier(.2, .8, .2, 1), box-shadow .55s ease;
+    z-index: 2;
+  }
+
+  .card.lid-open .bin-lid {
+    transform: rotate(-36deg) translate(-2px, -4px);
+    box-shadow: 0 0 18px rgba(251, 191, 36, .6);
+  }
+
+  @keyframes liquidSpin { to { transform: rotate(360deg); } }
+
+  .lid-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 10px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  .lid-row .dot { width: 7px; height: 7px; }
+
+  .lid-row.open { color: #fbbf24; }
+  .lid-row.open .dot { background: #fbbf24; box-shadow: 0 0 0 3px rgba(251, 191, 36, .14); }
+  .lid-row.closed .dot { background: #64748b; }
+
+  .state { margin: 6px 0 16px; font-size: 12px; color: var(--muted); min-height: 16px; }
+
+  .btns { display: flex; gap: 8px; }
+  .btns button { flex: 1; padding: 9px 10px; }
+
+  /* ---------------- 全局操作 ---------------- */
+  .actions {
+    margin-top: 18px;
+    padding: 16px 18px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .actions .hint { margin-left: auto; font-size: 12.5px; color: var(--faint); }
+
+  #lid-state { font-size: 13px; color: var(--muted); }
+
+  /* ---------------- 日志 ---------------- */
+  .panel {
+    margin-top: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    overflow: hidden;
+  }
+
+  .panel > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .panel h2 { margin: 0; font-size: 14px; font-weight: 600; }
+
+  #log {
+    list-style: none;
+    margin: 0;
+    padding: 8px 18px 14px;
+    max-height: 260px;
+    overflow-y: auto;
+    font-size: 12.5px;
+  }
+
+  #log:empty::after {
+    content: "还没有操作记录。";
+    display: block;
+    padding: 12px 0;
+    color: var(--faint);
+  }
+
+  #log li {
+    display: flex;
+    gap: 12px;
+    padding: 7px 0;
+    border-bottom: 1px dashed rgba(255, 255, 255, .055);
+    color: var(--muted);
+  }
+
+  #log li:last-child { border-bottom: 0; }
+  #log li .t { color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+  #log li.ok .msg { color: #a7f3d0; }
+  #log li.err .msg { color: #fecaca; }
+
+  footer {
+    margin-top: 28px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    color: var(--faint);
+    font-size: 12px;
+    line-height: 1.8;
+  }
+
+  /* 面板统一玻璃质感 */
+  .actions, .tools, .panel {
+    background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, .018));
+    border: 1px solid var(--line);
+    box-shadow: 0 16px 38px rgba(0, 0, 0, .25), inset 0 1px 0 rgba(255, 255, 255, .05);
+    backdrop-filter: blur(14px);
+    animation: fadeUp .6s cubic-bezier(.2, .7, .2, 1) backwards;
+    animation-delay: .22s;
+  }
+
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(14px); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  @keyframes fadeDown {
+    from { opacity: 0; transform: translateY(-10px); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  .alarm.show { animation: alarmPulse 2.6s ease-in-out infinite; }
+
+  @keyframes alarmPulse {
+    50% {
+      box-shadow: 0 0 0 1px rgba(251, 191, 36, .35), 0 0 30px -8px rgba(251, 191, 36, .35);
+    }
+  }
+
+  #log li:hover { background: rgba(255, 255, 255, .025); border-radius: 8px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+
+  @media (max-width: 980px) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @media (max-width: 620px) {
+    body { padding: 0 14px 40px; }
+    .grid { grid-template-columns: 1fr; }
+    .pct { font-size: 40px; }
+    .actions .hint { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div class="logo">♻</div>
+      <div>
+        <h1>智能垃圾分类 · 云端监控</h1>
+        <p>数据来自华为云 IoTDA 设备影子 · 命令走 control_lid</p>
+      </div>
+    </div>
+    <div class="meta">
+      <span class="badge" id="demo-badge" style="display:none">演示数据</span>
+      <span class="badge mock" id="mock-badge" style="display:none">演示模式（假数据）</span>
+      <span class="pill"><span class="dot" id="dot"></span><span id="device-text">设备：未知</span></span>
+      <span class="pill" id="updated">等待数据…</span>
+      <button class="ghost" id="qr-btn">二维码</button>
+      <button class="ghost" id="kiosk-btn">大屏</button>
+      <button class="ghost" id="refresh">刷新</button>
+    </div>
+  </header>
+
+  <div class="qr-pop" id="qr-pop" hidden>
+    <div class="qr-top">
+      <strong>手机扫码打开</strong>
+      <button class="ghost" id="qr-close">关闭</button>
+    </div>
+    <div class="qr-list" id="qr-list"></div>
+  </div>
+
+  <button class="kiosk-exit" id="kiosk-exit">退出大屏</button>
+
+  <div class="alarm" id="alarm"></div>
+
+  <div class="banner" id="banner"></div>
+
+  <main class="grid" id="grid"></main>
+
+  <section class="actions">
+    <span id="lid-state">桶盖：—</span>
+    <button class="primary" data-all="1">全部开盖</button>
+    <button class="danger" data-all="0">全部关盖</button>
+    <span class="hint" id="hint">命令同步等待设备响应，最多 20 秒</span>
+  </section>
+
+  <section class="tools">
+    <span>上报周期</span>
+    <input type="number" id="interval" min="1" max="3600" step="1" value="10">
+    <span>秒</span>
+    <button id="set-interval">下发</button>
+    <span class="hint" id="interval-hint">设备默认 10 秒</span>
+    <button class="primary" id="shot">拍一张</button>
+  </section>
+
+  <section class="panel">
+    <header>
+      <h2>最近拍照</h2>
+      <button class="ghost" id="refresh-photos">刷新</button>
+    </header>
+    <div class="thumbs" id="thumbs"><span class="empty">加载中…</span></div>
+  </section>
+
+  <section class="panel">
+    <header>
+      <h2>满溢度趋势（24 小时）</h2>
+      <span class="hint" id="chart-hint"></span>
+      <button class="ghost" id="export-history">导出 CSV</button>
+    </header>
+    <div class="legend">
+      <span><i style="background:#4c8dff"></i>可回收物</span>
+      <span><i style="background:#34d399"></i>厨余垃圾</span>
+      <span><i style="background:#94a3b8"></i>其他垃圾</span>
+      <span><i style="background:#f87171"></i>有害垃圾</span>
+    </div>
+    <div class="chart-wrap"><canvas id="chart"></canvas></div>
+  </section>
+
+  <section class="panel">
+    <header>
+      <h2>操作日志</h2>
+      <div>
+        <button class="ghost" id="export-log">导出</button>
+        <button class="ghost" id="clear-log">清空</button>
+      </div>
+    </header>
+    <ol id="log"></ol>
+  </section>
+
+  <footer>
+    满溢度 0~100，来自设备每 10 秒一次的属性上报；桶盖状态是「任一路开着即为开」的聚合值。
+    命令下发后，状态要等设备下一次上报（约 10 秒）才会同步到页面。≥90% 会触发满溢告警。
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var BINS = [
+    { id: 1, name: "可回收物", en: "RECYCLABLE", prop: "recyclable_fill_level", accent: "#4c8dff" },
+    { id: 2, name: "厨余垃圾", en: "KITCHEN",     prop: "kitchen_fill_level",    accent: "#34d399" },
+    { id: 3, name: "其他垃圾", en: "OTHER",       prop: "other_fill_level",      accent: "#94a3b8" },
+    { id: 4, name: "有害垃圾", en: "HAZARDOUS",   prop: "hazardous_fill_level",  accent: "#f87171" }
+  ];
+
+  var POLL_MS = 3000;
+  var COMMAND_TIMEOUT_MS = 30000;
+
+  var els = {
+    grid: document.getElementById("grid"),
+    banner: document.getElementById("banner"),
+    alarm: document.getElementById("alarm"),
+    dot: document.getElementById("dot"),
+    deviceText: document.getElementById("device-text"),
+    updated: document.getElementById("updated"),
+    demoBadge: document.getElementById("demo-badge"),
+    mockBadge: document.getElementById("mock-badge"),
+    lidState: document.getElementById("lid-state"),
+    hint: document.getElementById("hint"),
+    log: document.getElementById("log"),
+    refresh: document.getElementById("refresh"),
+    clearLog: document.getElementById("clear-log"),
+    intervalInput: document.getElementById("interval"),
+    intervalHint: document.getElementById("interval-hint"),
+    setIntervalBtn: document.getElementById("set-interval"),
+    shot: document.getElementById("shot"),
+    thumbs: document.getElementById("thumbs"),
+    refreshPhotos: document.getElementById("refresh-photos"),
+    chart: document.getElementById("chart"),
+    chartHint: document.getElementById("chart-hint"),
+    qrBtn: document.getElementById("qr-btn"),
+    kioskBtn: document.getElementById("kiosk-btn"),
+    qrPop: document.getElementById("qr-pop"),
+    qrList: document.getElementById("qr-list"),
+    qrClose: document.getElementById("qr-close"),
+    kioskExit: document.getElementById("kiosk-exit"),
+    exportHistory: document.getElementById("export-history"),
+    exportLog: document.getElementById("export-log")
+  };
+
+  var cards = {};
+  var state = {
+    busy: false,
+    busySince: 0,
+    busyTimer: null,
+    lastLevels: {},
+    mock: false,
+    demo: false,
+    offline: false,
+    history: [],
+    logs: []
+  };
+
+  /* ---------------- 构建卡片 ---------------- */
+  function buildCards() {
+    BINS.forEach(function (bin, index) {
+      var card = document.createElement("article");
+      card.className = "card";
+      card.style.setProperty("--accent", bin.accent);
+      card.style.setProperty("--accent-soft", bin.accent + "26");
+      card.style.setProperty("--i", String(index));
+      card.innerHTML =
+        '<div class="card-head">' +
+          '<div><h2>' + bin.name + '</h2><span class="en">' + bin.en + '</span></div>' +
+          '<span class="chip">' + bin.id + ' 号桶</span>' +
+        '</div>' +
+        '<div class="readout">' +
+          '<div class="level"><span class="pct" data-role="pct">—</span><span class="unit">%</span></div>' +
+          '<div class="bin-wrap">' +
+            '<div class="bin" data-role="bin">' +
+              '<div class="liquid" data-role="liquid"></div>' +
+              '<div class="shine"></div>' +
+            '</div>' +
+            '<div class="bin-lid"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="lid-row" data-role="lid"><span class="dot"></span><span data-role="lid-text">桶盖：—</span></div>' +
+        '<div class="state" data-role="state">等待数据…</div>' +
+        '<div class="btns">' +
+          '<button class="primary" data-bin="' + bin.id + '" data-on="1">开盖</button>' +
+          '<button class="ghost" data-bin="' + bin.id + '" data-on="0">关盖</button>' +
+        '</div>';
+
+      els.grid.appendChild(card);
+      cards[bin.id] = {
+        card: card,
+        pct: card.querySelector('[data-role="pct"]'),
+        bin: card.querySelector('[data-role="bin"]'),
+        liquid: card.querySelector('[data-role="liquid"]'),
+        lid: card.querySelector('[data-role="lid"]'),
+        lidText: card.querySelector('[data-role="lid-text"]'),
+        state: card.querySelector('[data-role="state"]'),
+        buttons: card.querySelectorAll("button")
+      };
+    });
+  }
+
+  /* ---------------- 工具 ---------------- */
+  function levelColor(v) {
+    if (v >= 80) return "#f87171";
+    if (v >= 60) return "#fbbf24";
+    return "#34d399";
+  }
+
+  function animateNumber(el, from, to, duration) {
+    if (el.__raf) cancelAnimationFrame(el.__raf);
+    var start = null;
+
+    function step(ts) {
+      if (start === null) start = ts;
+      var progress = Math.min(1, (ts - start) / duration);
+      var eased = 1 - Math.pow(1 - progress, 3);
+      el.textContent = String(Math.round(from + (to - from) * eased));
+      if (progress < 1) {
+        el.__raf = requestAnimationFrame(step);
+      } else {
+        el.__raf = null;
+      }
+    }
+
+    el.__raf = requestAnimationFrame(step);
+  }
+
+  function clockText(seconds) {
+    if (seconds === null || seconds === undefined) return "";
+    if (seconds < 60) return seconds + " 秒前";
+    if (seconds < 3600) return Math.floor(seconds / 60) + " 分钟前";
+    return Math.floor(seconds / 3600) + " 小时前";
+  }
+
+  function nowTime() {
+    return new Date().toLocaleTimeString("zh-CN", { hour12: false });
+  }
+
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function showBanner(title, detail) {
+    els.banner.innerHTML = "<strong>" + escapeHtml(title) + "</strong>" +
+      (detail ? "\n" + escapeHtml(detail) : "");
+    els.banner.classList.add("show");
+  }
+
+  function hideBanner() {
+    els.banner.classList.remove("show");
+    els.banner.innerHTML = "";
+  }
+
+  function setDot(kind) {
+    els.dot.className = "dot" + (kind ? " " + kind : "");
+  }
+
+  function addLog(text, kind) {
+    var time = nowTime();
+    state.logs.push({ time: time, text: text, kind: kind || "" });
+    if (state.logs.length > 200) state.logs.shift();
+
+    var li = document.createElement("li");
+    if (kind) li.className = kind;
+    li.innerHTML = '<span class="t">' + time + '</span><span class="msg">' +
+      escapeHtml(text) + '</span>';
+    els.log.prepend(li);
+    while (els.log.children.length > 60) {
+      els.log.lastElementChild.remove();
+    }
+  }
+
+  /* ---------------- 渲染 ---------------- */
+  function render(data) {
+    state.mock = !!data.mock;
+    state.demo = !!data.demo;
+
+    els.mockBadge.style.display = state.mock ? "" : "none";
+    els.demoBadge.style.display = (state.demo && !state.mock) ? "" : "none";
+
+    if (data.device && data.device.status) {
+      var online = data.device.status === "ONLINE";
+      state.offline = !online;
+      setDot(online ? "on" : "off");
+      els.deviceText.textContent = "设备：" + (online ? "在线" : data.device.status);
+    } else {
+      state.offline = true;
+      setDot("wait");
+      els.deviceText.textContent = "设备：在线状态未知";
+    }
+
+    var age = data.data_age_sec;
+    if (data.mock) {
+      els.updated.textContent = "演示模式";
+    } else if (age === null || age === undefined) {
+      els.updated.textContent = "数据时间未知";
+    } else {
+      els.updated.textContent = "数据 " + clockText(age);
+    }
+
+    var props = data.properties || {};
+    var hot = [];
+    BINS.forEach(function (bin) {
+      var raw = props[bin.prop];
+      var value = (typeof raw === "number" && isFinite(raw)) ? Math.max(0, Math.min(100, raw)) : null;
+      var c = cards[bin.id];
+
+      var lidKey = "lid_" + bin.id + "_status";
+      var lidVal = props[lidKey];
+      if (lidVal === true) {
+        c.lid.className = "lid-row open";
+        c.lidText.textContent = "桶盖：开启";
+      } else if (lidVal === false) {
+        c.lid.className = "lid-row closed";
+        c.lidText.textContent = "桶盖：关闭";
+      } else {
+        c.lid.className = "lid-row";
+        c.lidText.textContent = "桶盖：未上报";
+      }
+      c.card.classList.toggle("lid-open", lidVal === true);
+
+      if (value !== null && value >= 90) {
+        hot.push(bin.name + " " + Math.round(value) + "%");
+        c.card.classList.add("full");
+      } else {
+        c.card.classList.remove("full");
+      }
+
+      if (value === null) {
+        c.pct.textContent = "—";
+        c.liquid.style.height = "0%";
+        c.state.textContent = "没有这个属性的数据";
+        return;
+      }
+
+      c.liquid.style.height = value + "%";
+      c.bin.style.setProperty("--liquid", levelColor(value));
+
+      var previous = state.lastLevels[bin.id];
+      if (previous === undefined || Math.abs(previous - value) >= 0.5) {
+        animateNumber(c.pct, previous === undefined ? 0 : previous, value, 650);
+      } else {
+        c.pct.textContent = String(Math.round(value));
+      }
+      state.lastLevels[bin.id] = value;
+    });
+
+    if (hot.length) {
+      els.alarm.textContent = "⚠ 接近满溢：" + hot.join("、") + "，请及时清运。";
+      els.alarm.classList.add("show");
+    } else {
+      els.alarm.classList.remove("show");
+      els.alarm.textContent = "";
+    }
+
+    var lid = props.lid_status;
+    if (lid === true) {
+      els.lidState.textContent = "桶盖：有桶盖开启";
+      els.lidState.style.color = "#fbbf24";
+    } else if (lid === false) {
+      els.lidState.textContent = "桶盖：全部关闭";
+      els.lidState.style.color = "#93a1b5";
+    } else {
+      els.lidState.textContent = "桶盖：—";
+    }
+
+    if (age !== null && age !== undefined && age > 60 && !data.mock) {
+      els.updated.title = "设备上报可能已中断";
+    }
+
+    updateButtons();
+  }
+
+  /* ---------------- 轮询 ---------------- */
+  function refresh() {
+    return fetch("/api/status", { cache: "no-store" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (!data.ok) {
+          setDot("off");
+          showBanner("读取 IoTDA 失败：" + (data.error || "未知错误"), data.hint || "");
+          return;
+        }
+        hideBanner();
+        render(data);
+      })
+      .catch(function () {
+        setDot("off");
+        state.offline = true;
+        updateButtons();
+        showBanner("连不上本机网关",
+          "网关可能已经关了。在 网页展示 目录重新运行：python iotda_gateway.py");
+      });
+  }
+
+  /* ---------------- 命令 ---------------- */
+  function updateButtons() {
+    var disabled = state.busy || state.offline;
+    var buttons = document.querySelectorAll(
+      "#grid button, .actions button[data-all], #shot, #set-interval");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].disabled = disabled;
+    }
+    if (!state.busy) {
+      els.hint.textContent = state.offline
+        ? "设备离线：无法下发命令（先给设备上电/复位）"
+        : "命令同步等待设备响应，最多 20 秒";
+    }
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    updateButtons();
+    if (busy) {
+      state.busySince = Date.now();
+      state.busyTimer = setInterval(function () {
+        var sec = Math.floor((Date.now() - state.busySince) / 1000);
+        els.hint.textContent = "下发中… " + sec + " 秒（设备离线时最多等 20 秒）";
+      }, 500);
+    } else {
+      if (state.busyTimer) clearInterval(state.busyTimer);
+      state.busyTimer = null;
+      updateButtons();
+    }
+  }
+
+  function markCards(bin, on) {
+    var text = (on ? "上次操作：开盖 " : "上次操作：关盖 ") + nowTime() + " ✓";
+    if (bin === 0) {
+      BINS.forEach(function (b) { cards[b.id].state.textContent = text; });
+    } else if (cards[bin]) {
+      cards[bin].state.textContent = text;
+    }
+  }
+
+  function command(bin, on) {
+    if (state.busy) return;
+    if (state.offline) {
+      addLog("设备离线，命令未发送", "err");
+      return;
+    }
+    setBusy(true);
+
+    var target = bin === 0 ? "全部桶盖" : bin + " 号桶";
+    var action = on ? "开盖" : "关盖";
+    addLog("下发：" + target + " " + action, "");
+
+    var controller = new AbortController();
+    var timeout = setTimeout(function () { controller.abort(); }, COMMAND_TIMEOUT_MS);
+
+    fetch("/api/lid", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bin: bin, on: on }),
+      signal: controller.signal
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (!data.ok) {
+          throw new Error((data.error || "命令失败") + (data.hint ? " —— " + data.hint : ""));
+        }
+        addLog(target + " " + action + "成功" +
+          (data.elapsed_ms ? "（" + data.elapsed_ms + " ms）" : ""), "ok");
+        markCards(bin, on);
+      })
+      .catch(function (err) {
+        var msg = err && err.name === "AbortError"
+          ? "请求超时：网关 30 秒没有返回"
+          : (err && err.message) || "未知错误";
+        addLog(target + " " + action + "失败：" + msg, "err");
+      })
+      .then(function () {
+        clearTimeout(timeout);
+        setBusy(false);
+        setTimeout(refresh, 600);
+      });
+  }
+
+  /* ---------------- 拍照 ---------------- */
+  function loadPhotos() {
+    return fetch("/api/photos", { cache: "no-store" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        var list = (data && data.photos) || [];
+        if (!list.length) {
+          els.thumbs.innerHTML = '<span class="empty">还没有照片。' +
+            (data && data.dir_exists ? "点「拍一张」试试。" : "PC_Server/received_photos 不存在。") +
+            '</span>';
+          return;
+        }
+        var html = "";
+        list.forEach(function (p) {
+          var t = new Date(p.mtime * 1000);
+          var hh = ("0" + t.getHours()).slice(-2);
+          var mm = ("0" + t.getMinutes()).slice(-2);
+          html += '<a class="thumb" href="' + p.url + '" target="_blank" rel="noopener">' +
+            '<img loading="lazy" src="' + p.url + '" alt="' + p.name + '">' +
+            '<span>' + hh + ":" + mm + '</span></a>';
+        });
+        els.thumbs.innerHTML = html;
+      })
+      .catch(function () {
+        els.thumbs.innerHTML = '<span class="empty">照片加载失败</span>';
+      });
+  }
+
+  function pollPhotos() {
+    [1500, 4000, 8000, 13000].forEach(function (ms) {
+      setTimeout(loadPhotos, ms);
+    });
+  }
+
+  function takePhoto() {
+    if (state.busy || state.offline) return;
+    if (!confirm("拍照会触发云端 AI 识别，识别成功会自动开对应桶盖。确定拍一张？")) return;
+    runCommand("/api/photo", {}, "拍照", function () {
+      pollPhotos();
+    });
+  }
+
+  /* ---------------- 上报周期 ---------------- */
+  function applyInterval() {
+    var seconds = parseInt(els.intervalInput.value, 10);
+    if (!seconds || seconds < 1 || seconds > 3600) {
+      addLog("上报周期必须是 1~3600 秒", "err");
+      return;
+    }
+    runCommand("/api/interval", { seconds: seconds }, "上报周期 " + seconds + " 秒", function () {
+      els.intervalHint.textContent = "已下发 " + seconds + " 秒，下一轮生效";
+    });
+  }
+
+  /* ---------------- 通用命令 ---------------- */
+  function runCommand(path, body, label, onOk) {
+    if (state.busy) return;
+    if (state.offline) {
+      addLog(label + "：设备离线，未发送", "err");
+      return;
+    }
+    setBusy(true);
+    addLog("下发：" + label, "");
+
+    var controller = new AbortController();
+    var timeout = setTimeout(function () { controller.abort(); }, COMMAND_TIMEOUT_MS);
+
+    fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+      signal: controller.signal
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (!data.ok) {
+          throw new Error((data.error || "命令失败") + (data.hint ? " —— " + data.hint : ""));
+        }
+        addLog(label + "成功" + (data.elapsed_ms ? "（" + data.elapsed_ms + " ms）" : ""), "ok");
+        if (onOk) onOk(data);
+      })
+      .catch(function (err) {
+        var msg = err && err.name === "AbortError"
+          ? "请求超时：网关 30 秒没有返回"
+          : (err && err.message) || "未知错误";
+        addLog(label + "失败：" + msg, "err");
+      })
+      .then(function () {
+        clearTimeout(timeout);
+        setBusy(false);
+        setTimeout(refresh, 600);
+      });
+  }
+
+  /* ---------------- 趋势图 ---------------- */
+  function loadHistory() {
+    return fetch("/api/history?hours=24", { cache: "no-store" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (data && data.ok) {
+          state.history = data.points || [];
+          drawChart();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function drawChart() {
+    var points = state.history || [];
+    var canvas = els.chart;
+    var wrap = canvas.parentElement;
+    var width = Math.max(280, wrap.clientWidth - 36);
+    var height = 210;
+    var dpr = window.devicePixelRatio || 1;
+
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    canvas.style.width = width + "px";
+    canvas.style.height = height + "px";
+
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    if (points.length < 2) {
+      ctx.fillStyle = "#5f6b7d";
+      ctx.font = '12px -apple-system, "Microsoft YaHei", sans-serif';
+      ctx.fillText("数据还不够，先开着页面等几分钟（每分钟存一条）。", 6, 24);
+      els.chartHint.textContent = "";
+      return;
+    }
+
+    var padL = 38, padR = 12, padT = 12, padB = 24;
+    var plotW = width - padL - padR;
+    var plotH = height - padT - padB;
+    var t0 = points[0].t;
+    var t1 = points[points.length - 1].t;
+    var span = Math.max(1, t1 - t0);
+
+    function x(t) { return padL + (t - t0) / span * plotW; }
+    function y(v) { return padT + (1 - v / 100) * plotH; }
+
+    ctx.strokeStyle = "rgba(255,255,255,.07)";
+    ctx.fillStyle = "#5f6b7d";
+    ctx.font = '11px -apple-system, "Microsoft YaHei", sans-serif';
+    ctx.lineWidth = 1;
+    [0, 25, 50, 75, 100].forEach(function (v) {
+      var yy = y(v);
+      ctx.beginPath();
+      ctx.moveTo(padL, yy);
+      ctx.lineTo(width - padR, yy);
+      ctx.stroke();
+      ctx.fillText(v + "%", 6, yy + 4);
+    });
+
+    function hhmm(ts) {
+      var d = new Date(ts * 1000);
+      return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    }
+    ctx.fillText(hhmm(t0), padL, height - 6);
+    var endLabel = hhmm(t1);
+    ctx.fillText(endLabel, width - padR - ctx.measureText(endLabel).width, height - 6);
+
+    var series = [
+      { key: "r", color: "#4c8dff" },
+      { key: "k", color: "#34d399" },
+      { key: "o", color: "#94a3b8" },
+      { key: "h", color: "#f87171" }
+    ];
+    series.forEach(function (s) {
+      ctx.beginPath();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1.8;
+      points.forEach(function (p, index) {
+        var px = x(p.t);
+        var py = y(p[s.key]);
+        if (index === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    });
+
+    els.chartHint.textContent = "共 " + points.length + " 个采样点";
+  }
+
+  /* ---------------- 二维码 ---------------- */
+  function closeQr() { els.qrPop.hidden = true; }
+
+  function openQr() {
+    els.qrPop.hidden = false;
+    els.qrList.innerHTML = '<div class="qr-empty">读取地址…</div>';
+    fetch("/api/addresses", { cache: "no-store" })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || "读取地址失败");
+        var list = data.addresses || [];
+        if (!list.length) {
+          els.qrList.innerHTML = '<div class="qr-empty">没找到局域网地址。<br>确认电脑已联网，或在本机用 http://127.0.0.1:8765 打开。</div>';
+          return;
+        }
+        if (!data.qr) {
+          els.qrList.innerHTML = '<div class="qr-empty">没装 qrcode 库，先把地址贴到手机：<br>' +
+            list.map(function (a) { return '<code>' + a.url + '</code>'; }).join("<br>") +
+            '<br><br>在电脑上执行：<br><code>pip install qrcode -i https://repo.huaweicloud.com/repository/pypi/simple</code>' +
+            '</div>';
+          return;
+        }
+        els.qrList.innerHTML = list.map(function (a) {
+          return '<div class="qr-item">' +
+            '<img alt="二维码" src="/api/qr?text=' + encodeURIComponent(a.url) + '">' +
+            '<code>' + a.url + '</code></div>';
+        }).join("");
+      })
+      .catch(function (err) {
+        els.qrList.innerHTML = '<div class="qr-empty">' + escapeHtml(err.message || "读取地址失败") + '</div>';
+      });
+  }
+
+  /* ---------------- 大屏 ---------------- */
+  function syncKiosk(on) {
+    if (on && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(function () {});
+    } else if (!on && document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(function () {});
+    }
+  }
+
+  function toggleKiosk() {
+    var on = !document.body.classList.contains("kiosk");
+    document.body.classList.toggle("kiosk", on);
+    syncKiosk(on);
+  }
+
+  function exitKiosk() {
+    document.body.classList.remove("kiosk");
+    syncKiosk(false);
+  }
+
+  /* ---------------- 导出 ---------------- */
+  function csvCell(value) {
+    var text = String(value == null ? "" : value);
+    if (/[",\r\n]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
+    return text;
+  }
+
+  function downloadCsv(filename, rows) {
+    var csv = rows.map(function (row) {
+      return row.map(csvCell).join(",");
+    }).join("\r\n");
+    var blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function fileStamp() {
+    var d = new Date();
+    function pad(n) { return ("0" + n).slice(-2); }
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
+      "_" + pad(d.getHours()) + pad(d.getMinutes());
+  }
+
+  function exportLogs() {
+    if (!state.logs.length) {
+      addLog("没有可导出的日志", "err");
+      return;
+    }
+    var rows = [["时间", "结果", "内容"]];
+    state.logs.forEach(function (item) {
+      rows.push([item.time,
+        item.kind === "ok" ? "成功" : (item.kind === "err" ? "失败" : "信息"),
+        item.text]);
+    });
+    downloadCsv("操作日志_" + fileStamp() + ".csv", rows);
+    addLog("已导出操作日志 " + state.logs.length + " 条", "ok");
+  }
+
+  function exportHistory() {
+    window.location.href = "/api/history/export?hours=24";
+    addLog("已请求导出 24 小时历史 CSV", "ok");
+  }
+
+  /* ---------------- 事件 ---------------- */
+  function bindEvents() {
+    els.grid.addEventListener("click", function (event) {
+      var btn = event.target.closest("button[data-bin]");
+      if (!btn) return;
+      command(parseInt(btn.getAttribute("data-bin"), 10), btn.getAttribute("data-on") === "1");
+    });
+
+    document.querySelectorAll(".actions button[data-all]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var on = btn.getAttribute("data-all") === "1";
+        if (on && !confirm("确定要把四个桶盖全部打开？")) return;
+        if (!on && !confirm("确定要把四个桶盖全部关闭？")) return;
+        command(0, on);
+      });
+    });
+
+    els.refresh.addEventListener("click", refresh);
+    els.clearLog.addEventListener("click", function () {
+      els.log.innerHTML = "";
+      state.logs = [];
+    });
+    els.shot.addEventListener("click", takePhoto);
+    els.setIntervalBtn.addEventListener("click", applyInterval);
+    els.refreshPhotos.addEventListener("click", loadPhotos);
+    els.qrBtn.addEventListener("click", openQr);
+    els.qrClose.addEventListener("click", closeQr);
+    els.kioskBtn.addEventListener("click", toggleKiosk);
+    els.kioskExit.addEventListener("click", exitKiosk);
+    els.exportHistory.addEventListener("click", exportHistory);
+    els.exportLog.addEventListener("click", exportLogs);
+
+    document.addEventListener("fullscreenchange", function () {
+      if (!document.fullscreenElement && document.body.classList.contains("kiosk")) {
+        document.body.classList.remove("kiosk");
+      }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") closeQr();
+    });
+  }
+
+  /* ---------------- 启动 ---------------- */
+  if (location.protocol === "file:") {
+    buildCards();
+    setDot("off");
+    showBanner(
+      "不要直接双击 index.html",
+      "这个页面要由网关提供服务，直接打开没有后端接口，所以什么都连不上。\n" +
+      "请双击 网页展示/start_gateway.bat（或运行 python iotda_gateway.py），\n" +
+      "等窗口出现“浏览器打开：http://127.0.0.1:8765”后再访问："
+    );
+    els.banner.innerHTML +=
+      '<br><a href="http://127.0.0.1:8765" style="color:#93c5fd">http://127.0.0.1:8765</a>';
+    document.querySelectorAll("button").forEach(function (btn) {
+      btn.disabled = true;
+    });
+    return;
+  }
+
+  buildCards();
+  bindEvents();
+  refresh();
+  loadPhotos();
+  loadHistory();
+  setInterval(function () {
+    if (!document.hidden) refresh();
+  }, POLL_MS);
+  setInterval(function () {
+    if (!document.hidden) loadPhotos();
+  }, 20000);
+  setInterval(function () {
+    if (!document.hidden) loadHistory();
+  }, 60000);
+  window.addEventListener("resize", function () {
+    clearTimeout(window.__chartTimer);
+    window.__chartTimer = setTimeout(drawChart, 200);
+  });
+})();
+</script>
+</body>
+</html>

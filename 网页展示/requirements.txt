@@ -1,0 +1,11 @@
+# 网页监控网关依赖（只给 网页展示/iotda_gateway.py 和 iotda_check.py 用）
+#
+# 安装（国内建议走华为云镜像，几十秒装完）：
+#   pip install -r requirements.txt -i https://repo.huaweicloud.com/repository/pypi/simple
+#
+# upload_server.py 是零依赖的，不需要这些包。
+huaweicloudsdkcore>=3.1.0
+huaweicloudsdkiotda>=3.1.0
+
+# 二维码（可选）：不装的话页面只显示文字地址，不影响其他功能
+qrcode>=7.4

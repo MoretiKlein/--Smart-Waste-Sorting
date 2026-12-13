@@ -1,0 +1,47 @@
+# ============================================================
+#  config_local.py.example  ——  网页展示（IoTDA 应用侧）
+# ============================================================
+#  用法：
+#      把本文件复制一份，改名为  config_local.py
+#      填好 IOTDA_AK / IOTDA_SK / IOTDA_PROJECT_ID，保存即可。
+#
+#  为什么要有这个文件：
+#      AK / SK 是华为云账号密钥，拿到它就能操作云资源。
+#      iotda_gateway.py / iotda_check.py 是要提交到 git 的，
+#      所以真值只放 config_local.py —— 它已被 .gitignore 排除。
+#
+#  注意：这个文件只给网页展示用，和 PC_Server/config_local.py
+#       （OBS 上传用）是两个独立文件，互不影响。
+# ============================================================
+
+# 【必填】AccessKeyId / SecretAccessKey
+#   来源：IAM 控制台 -> 用户 -> 你的用户 -> 安全设置 -> 访问密钥
+IOTDA_AK = "在这里填你的 AccessKeyId"
+IOTDA_SK = "在这里填你的 SecretAccessKey"
+
+# 【必填】项目 ID
+#   来源：控制台右上角 -> 我的凭证 -> API 凭证 -> 项目列表 -> 华北-北京四
+#   注意是 32 位字符串，不是账号名，也不是实例 ID
+IOTDA_PROJECT_ID = "在这里填你的项目 ID"
+
+# 【选填】IoTDA 应用侧接入地址
+#   来源：IoTDA 控制台 -> 总览 -> 接入信息 -> 应用侧（HTTPS）
+#   形如：https://xxxxx.st1.iotda-app.cn-north-4.myhuaweicloud.com
+#   注意是 iotda-app，不是设备侧的 iotda-device！
+#   留空 = 自动从 HardWare/App_Config.h 里的 HUAWEI_MQTT_HOST 推导
+IOTDA_ENDPOINT = ""
+
+# 【选填】实例 ID —— 一般留空
+#   实测：把域名前缀（xxxxx）填进来，接口反而返回 403
+#   IOTDA.000021（User not found by IAM token）。只有平台明确要求时才填。
+IOTDA_INSTANCE_ID = ""
+
+# 【选填】签名方式：auto / on / off，一般不用改
+#   auto = 交给 SDK 判断（标准版/企业版用衍生签名，基础版用普通签名）
+#   如果出现 401 Authentication failed，先试 "on" 再试 "off"
+IOTDA_DERIVED_AUTH = "auto"
+
+# 【选填】设备 ID / 服务 ID，一般留空
+#   留空 = 自动读 HardWare/App_Config.h 里的 HUAWEI_DEVICE_ID / HUAWEI_SERVICE_ID
+IOTDA_DEVICE_ID = ""
+IOTDA_SERVICE_ID = ""

@@ -1,0 +1,16 @@
+#ifndef __APP_CONFIG_LOCAL_H__
+#define __APP_CONFIG_LOCAL_H__
+/*
+ * 复制本文件为 App_Config.local.h，填入真实值；
+ * App_Config.local.h 已被 .gitignore 排除，不会提交。
+ * 编译前在 Keil 的 C/C++ Define 里加上 APP_CONFIG_LOCAL。
+ */
+#define WIFI_SSID             "YOUR_WIFI_SSID"
+#define WIFI_PASSWORD         "YOUR_WIFI_PASSWORD"
+#define HUAWEI_MQTT_HOST      "YOUR_INSTANCE_ID.st1.iotda-device.cn-north-4.myhuaweicloud.com"
+#define HUAWEI_MQTT_PORT      1883
+#define HUAWEI_DEVICE_ID      "YOUR_DEVICE_ID"
+#define HUAWEI_CLIENT_ID      "YOUR_DEVICE_ID_0_0_2026010101"
+#define HUAWEI_USERNAME       "YOUR_DEVICE_ID"
+#define HUAWEI_PASSWORD       "YOUR_DEVICE_SECRET"
+#endif

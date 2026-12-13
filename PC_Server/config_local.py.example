@@ -1,0 +1,37 @@
+# ============================================================
+#  config_local.py.example
+# ============================================================
+#  用法：
+#      把本文件复制一份，改名为  config_local.py
+#      然后把下面的值换成你自己的，保存即可。
+#
+#  为什么要有这个文件：
+#      AK / SK 是华为云的账号密钥，拿到它就能操作你的云资源。
+#      upload_server.py 是要提交到 git 的，把密钥写在那里等于公开。
+#      所以真实密钥统一放在 config_local.py，
+#      而 config_local.py 已经被 .gitignore 排除，不会入库。
+#
+#  这个 .example 文件本身可以放心提交（里面全是占位值）。
+# ============================================================
+
+# 总开关：True 才会往 OBS 传
+OBS_ENABLED = True
+
+# 【填你的】华为云"我的凭证 -> 访问密钥"里的 AccessKeyId
+OBS_AK = "在这里填你的 AccessKeyId"
+
+# 【填你的】同一页的 SecretAccessKey
+OBS_SK = "在这里填你的 SecretAccessKey"
+
+# 【填你的】桶所在的区域终端节点
+#   和创建桶时选的区域对应：
+#     华北-北京四  -> obs.cn-north-4.myhuaweicloud.com
+#     华东-上海一  -> obs.cn-east-3.myhuaweicloud.com
+#     华南-广州    -> obs.cn-south-1.myhuaweicloud.com
+OBS_ENDPOINT = "obs.cn-north-4.myhuaweicloud.com"
+
+# 【填你的】桶名（必须和你在 OBS 控制台建的那个完全一致）
+OBS_BUCKET = "trash-photos"
+
+# 桶里存放照片的目录前缀，随便起
+OBS_PREFIX = "photos/"
