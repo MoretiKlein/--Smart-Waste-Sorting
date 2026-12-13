@@ -15,14 +15,14 @@
 # ============================================================
 
 # 【必填】AccessKeyId / SecretAccessKey
-#   来源：IAM 控制台 -> 用户 -> 你的用户 -> 安全设置 -> 访问密钥
-IOTDA_AK = "在这里填你的 AccessKeyId"
-IOTDA_SK = "在这里填你的 SecretAccessKey"
+#   来源：IAM 控制台 -> 用户 -> 对应用户 -> 安全设置 -> 访问密钥
+IOTDA_AK = "填写 AccessKeyId"
+IOTDA_SK = "填写 SecretAccessKey"
 
 # 【必填】项目 ID
 #   来源：控制台右上角 -> 我的凭证 -> API 凭证 -> 项目列表 -> 华北-北京四
 #   注意是 32 位字符串，不是账号名，也不是实例 ID
-IOTDA_PROJECT_ID = "在这里填你的项目 ID"
+IOTDA_PROJECT_ID = "填写项目 ID"
 
 # 【选填】IoTDA 应用侧接入地址
 #   来源：IoTDA 控制台 -> 总览 -> 接入信息 -> 应用侧（HTTPS）
@@ -32,7 +32,7 @@ IOTDA_PROJECT_ID = "在这里填你的项目 ID"
 IOTDA_ENDPOINT = ""
 
 # 【选填】实例 ID —— 一般留空
-#   实测：把域名前缀（xxxxx）填进来，接口反而返回 403
+#   注意：把域名前缀（xxxxx）填进来时，接口返回 403
 #   IOTDA.000021（User not found by IAM token）。只有平台明确要求时才填。
 IOTDA_INSTANCE_ID = ""
 

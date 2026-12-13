@@ -19,7 +19,7 @@
  * 云端命令：control_lid(lid_switch, bin_id) / set_report_interval(interval) / take_photo
  * OLED：第 1 行上报结果 + CAM:OK/--，第 2 行桶盖状态，第 3 行右侧 WARM/PIR1/PIR0
  * TODO：照片上传云端（ESP32 端 f103_camera.ino）、四类垃圾桶真实传感器 */
-/* 传感器未接时上报缓慢变化的演示值，方便确认数据链路；接真实传感器后改 0，
+/* 传感器未接时上报缓慢变化的示例值，方便确认数据链路；接真实传感器后改 0，
  * 并在下面 B 段填满溢度计算 */
 #define DEMO_FILL_LEVEL     1
 /* 1 = 启用四路舵机（占 PA0~PA3）；0 = 完全不碰 PA0~PA3，用于对比调试 */
@@ -528,7 +528,7 @@ int main(void)
         }
         /* B. TODO：读取四类垃圾桶传感器，算出真实满溢度（0~100） */
 #if DEMO_FILL_LEVEL
-        /* 演示值：每次上报换一组数，便于在云端看到数据在变 */
+        /* 示例值：每次上报换一组数，便于在云端看到数据在变 */
         Recyclable = (int)((ReportCount * 3u) % 101u);
         Kitchen    = (int)((ReportCount * 5u) % 101u);
         Other      = (int)((ReportCount * 7u) % 101u);
