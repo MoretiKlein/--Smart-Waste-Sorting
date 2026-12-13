@@ -165,7 +165,6 @@ copy config_local.py.example config_local.py
 | `HC_SR501_COOLDOWN_MS` | `3000` | 硬件层防重复脉冲（业务间隔在上面） |
 
 > 这些默认值是"演示用"的折中。人流量大或现场节奏慢时按需调整，
-> 调完记一下理由，别只改数字。
 
 ## 联网排错
 
@@ -197,9 +196,7 @@ ESP8266 self-test
                                                           ▼
                                               HTTP POST 到电脑上的
                                               PC_Server/upload_server.py
-                                                          │ 存盘
-                                                          ▼
-                                              (可选) 转传华为云 OBS
+                                                                                                             
 ```
 
 > 串口行协议（`PING`/`SHOOT`/`SHOT,<字节数>,OK`/`CLASS,<桶号>` 等）
@@ -217,17 +214,14 @@ python PC_Server/upload_server.py
 
 > 第一次运行 Windows 会弹防火墙提示，**必须允许**，否则 ESP32 连不上。
 
-要转传华为云 OBS 的话：把 `upload_server.py` 里的 `OBS_ENABLED` 改成 `True`，
-填好 AK/SK/桶名/区域，再 `pip install esdk-obs-python` 即可。
 
 ## 当前进度
 
-已完成：
 
 - 四路舵机、OLED、按键
 - ESP8266 接入华为云 IoTDA：属性上报 + 云端命令下发
 - ESP32-CAM 通过 USART3 受 STM32 控制拍照
-- 照片经 Wi-Fi 上传到电脑端接收服务（可选转传 OBS）
+- 照片经 Wi-Fi 上传到电脑端接收服务
 - HC-SR501 人体感应：自动拍照 → AI → 开盖 → 自动关盖
 - 拍照门：三条触发源统一的间隔与在飞保护
 - ESP8266 链路看护与分级自愈
@@ -235,74 +229,3 @@ python PC_Server/upload_server.py
 - 本机网页监控：四类满溢度 + 每桶桶盖状态、按桶开关盖、拍照墙、
   上报周期下发、24 小时趋势、满溢告警、二维码 / 大屏 / CSV 导出
 - 每桶桶盖状态上报（`lid_1_status` ~ `lid_4_status`），网页分桶显示开/关
-
-待完成：
-
-- 接入 4 类垃圾桶的真实满溢度传感器（目前为 `DEMO_FILL_LEVEL` 演示值）
-- ESP32 端串口协议加请求号（`CLASS` 目前不带序号，双拍照时无法区分归属）
-- 云端侧配置 OBS 桶与转发（控制台操作）
-
-## 版本管理约定
-
-**每完成一个可验证的功能节点，就要落一次提交 + 打一个标签**，这样任何一次改动把工程搞崩，
-都能精确回退到"上一个跑通的时刻"。
-
-### 提交信息格式
-
-```
-<类型>: <一句话标题>
-
-<正文：为什么改 / 改了哪些文件 / 怎么验证的>
-```
-
-| 类型 | 用途 |
-| --- | --- |
-| `feat` | 新功能 |
-| `fix` | 修 bug |
-| `docs` | 只改文档或注释 |
-| `refactor` | 重构，功能不变 |
-| `chore` | 杂项（配置、往工程里加文件等） |
-
-### 标准动作
-
-```bash
-git add -A
-git status                    # 确认没有误加编译产物
-git commit -F <信息文件>       # 信息文件用 UTF-8，避免 Windows 下中文乱码
-git tag -a vX.Y.Z -m "<这一版做了什么>"
-git push                      # 已开 push.followTags，标签会跟着一起推
-```
-
-> ⚠️ **`git push` 默认不推送标签**——这是 Git 的设计，不是 bug。
-> 只推分支上的提交，标签要显式推。
->
-> 本仓库已设置 `git config push.followTags true`：只要标签是**注解标签**
-> （用 `git tag -a` 建的）并且指向本次推送的提交，就会自动跟着推。
->
-> 如果哪天发现 GitHub 的 Tags 页上看不到新标签，手动补推：
->
-> ```bash
-> git push origin vX.Y.Z     # 推单个标签
-> git push --tags            # 推所有本地标签
-> ```
->
-> 自查：`git ls-remote --tags origin` 能看到才算真的上去了。
-
-### 版本
-
-开源版从本仓库的初始提交开始；第一次公开时可以打 `v1.0.0` 标签。
-
-
-## 开源版说明
-
-- 仓库里**不含真实 WiFi 密码、IoTDA 设备密钥**，全部是 `YOUR_...` 占位。
-- STM32：复制 `HardWare/App_Config.local.h.example` 为 `App_Config.local.h`，
-  填好后在 Keil 的 `C/C++ -> Define` 加 `APP_CONFIG_LOCAL`。
-- ESP32-CAM：复制 `ESP32CAM_Node/f103_camera/secrets.h.example` 为 `secrets.h`。
-- 网页：复制 `网页展示/config_local.py.example` 为 `config_local.py`，
-  填 AK/SK 和项目 ID。
-- 照片接收（可选）：复制 `PC_Server/config_local.py.example` 为
-  `config_local.py`，填 OBS 配置。
-- 满溢度默认是 `DEMO_FILL_LEVEL=1` 的演示值；接真实传感器后改成 `0`。
-- 许可证：MIT（见 `LICENSE`）；STM32 标准外设库等第三方组件见
-  `THIRD_PARTY_NOTICES.md`。
