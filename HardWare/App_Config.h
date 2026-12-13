@@ -1,23 +1,8 @@
 #ifndef __APP_CONFIG_H__
 #define __APP_CONFIG_H__
-/*
- * ============================================================
- * 智能垃圾分类 · 配置模板（开源版）
- * ============================================================
- *
- * 这个文件不要填真实凭据 —— 它会被提交到公开仓库。
- *
- * 本地真实配置的做法：
- *   1. 复制 HardWare/App_Config.local.h.example
- *      为 HardWare/App_Config.local.h
- *   2. 填入你的 WiFi 与 IoTDA 设备信息
- *   3. Keil：Options for Target -> C/C++ -> Define
- *      加上 APP_CONFIG_LOCAL
- *
- * 不定义 APP_CONFIG_LOCAL 时，下面用占位值：工程仍可编译，
- * 但连不上热点和华为云。
- * ============================================================
- */
+/* 开源配置模板：不要在此填真实凭据，本地凭据放 App_Config.local.h。
+ * 用法：复制 App_Config.local.h.example 为 App_Config.local.h 填好后，
+ * 在 Keil 的 C/C++ -> Define 加 APP_CONFIG_LOCAL 即生效；不定义则用下面的占位值，能编译但连不上热点和云。 */
 #if defined(APP_CONFIG_LOCAL)
 #include "App_Config.local.h"
 #else
@@ -49,10 +34,8 @@
 /* 1 = 上报四个分桶状态；0 = 只报聚合 lid_status（兼容旧产品模型） */
 #define REPORT_PER_BIN_LID        1
 
-/* 命令：control_lid(lid_switch, bin_id)
- *   lid_switch : bool   true=开盖 false=关盖
- *   bin_id     : int    1~4 对应四个垃圾桶；0 或不下发=四路一起动作
- */
+/* 命令 control_lid(lid_switch, bin_id)：lid_switch bool true=开盖 false=关盖；
+ * bin_id int 1~4 对应四个桶，0 或不下发 = 四路一起动作 */
 #define COMMAND_CONTROL_LID        "control_lid"
 #define COMMAND_PARAM_LID_SWITCH   "lid_switch"
 #define COMMAND_PARAM_BIN_ID       "bin_id"

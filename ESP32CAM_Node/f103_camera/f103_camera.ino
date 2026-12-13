@@ -1,55 +1,30 @@
-/* ============================================================
- * f103_camera.ino   —— ESP32-CAM 端程序
- * ============================================================
- * 把 ESP32-CAM 当成 STM32F103 的"图像协处理器"：
+/* f103_camera.ino — ESP32-CAM 端程序：接收 STM32F103 的命令，拍照、上传、调云端 AI 分类。
  *
- *   华为云 ──MQTT──> STM32F103 ──UART3──> ESP32-CAM
- *                                            ├─ 拍一张 JPEG
- *                                            └─ HTTP POST 到电脑上的接收服务
- *                                                     └─> 华为云 OBS（可选）
+ * 链路：华为云 --MQTT--> STM32F103 --UART3--> ESP32-CAM --HTTP--> 电脑接收服务 / 云端 AI
  *
- * 串口协议（ASCII 行协议，\r\n 结尾）
+ * 串口协议（ASCII 行协议，\r\n 结尾）：
+ *   PING   -> PONG
+ *   SHOOT  -> SHOT,<字节数>          拍到图，未开上传
+ *          -> SHOT,<字节数>,OK       拍到并上传成功
+ *          -> SHOT,<字节数>,ERR      拍到但上传失败
+ *          -> CLASS,<桶号>           1=可回收 2=厨余 3=其他 4=有害，0=没认出来
+ *          -> FAIL,<错误码>          1=摄像头不可用 2=取帧失败 3=上电初始化失败
+ *   IP     -> IP,<本机IP>
+ *   INFO   -> INFO,<宽>x<高>,WiFi=<0/1>
+ *   SCAN   -> SCAN,<RSSI>
+ *   WIFI   -> WIFI,<0/1>,<RSSI>,<IP>
  *
- *   STM32 发         ESP32 回                    说明
- *   ------------     -------------------------   ---------------------------
- *   PING          -> PONG                        探活
- *   IP            -> IP,<本机IP>                 看 ESP32 拿到的地址
- *   INFO          -> INFO,<宽>x<高>,WiFi=<0/1>   分辨率 + WiFi 状态
- *   SCAN          -> SCAN,<RSSI>                 重新扫一遍 WiFi（串口会打详情）
- *   WIFI          -> WIFI,<0/1>,<RSSI>,<IP>      当前 WiFi 状态
- *   SHOOT         -> SHOT,<字节数>               拍到图，但没开上传功能
- *                 -> SHOT,<字节数>,OK            拍到并上传成功
- *                 -> SHOT,<字节数>,ERR           拍到但上传失败
- *                 -> CLASS,<桶号>                云端 AI 识别结果
- *                                                1=可回收 2=厨余
- *                                                3=其他   4=有害
- *                                                0=没认出来
- *                 -> FAIL,<错误码>               拍照失败（1/2/3）
+ * 一次 SHOOT 回两条：先 SHOT，后 CLASS，STM32 按两个独立事件处理。
+ * READY 在上电初始化完成后主动发一次。
  *
- *   注意：一次 SHOOT 会回两条 —— 先 SHOT（拍照/上传结果），
- *         后 CLASS（AI 分类结果）。STM32 那边是两个独立事件。
+ * 接线：ESP32-CAM 5V/GND 接 STM32F103C8T6 5V/GND，
+ *       GPIO13 接 PB10(USART3_TX)，GPIO12 接 PB11(USART3_RX)。
+ *       GPIO1/GPIO3 是烧录口 U0T/U0R，不能用。
  *
- *   READY 是上电初始化完成后 ESP32 主动发一次的
- *
- * ------------------------------------------------------------
- * 【特别设计】同时监听两个串口：
- *   Serial   (GPIO1/GPIO3，底座 USB 口)  <- 电脑上打字测试用
- *   Serial2  (GPIO12 / GPIO13，接 F103)  <- 和 STM32 通信
- * 在哪边收到命令就在哪边回复。所以可以先在 Arduino 串口监视器
- * 里敲 SHOOT 验证，跑通了再接 F103，省得两边一起排查。
- *
- * ------------------------------------------------------------
- * 【接线】ESP32-CAM            STM32F103C8T6
- *           5V      <--        5V（注意供电能力，见文档）
- *           GND     <--        GND
- *           GPIO13  <--        PB10 (USART3_TX)
- *           GPIO12  -->        PB11 (USART3_RX)
- *
- * ⚠️ GPIO13/GPIO12 是 SD 卡的脚，不用 SD 卡时是空的，在 ESP32-CAM
- *    的排针上引出来了。如果丝印找不到，换成任意两个空闲脚，
- *    改下面两个宏即可（ESP32 有 GPIO 矩阵，任意 IO 都能当串口）。
- * ⚠️ 绝对不要用 GPIO1 / GPIO3 —— 那是烧录口 U0T/U0R，底座占着。
- * ============================================================ */
+ * 同时监听两个串口，在哪边收到命令就在哪边回复：
+ *   Serial  (GPIO1/GPIO3，底座 USB 口)：接电脑串口监视器调试
+ *   Serial2 (GPIO12/GPIO13，接 F103)：和 STM32 通信
+ */
 
 #include "esp_camera.h"
 #include <WiFi.h>
@@ -59,9 +34,7 @@
 #include "esp_system.h"         /* esp_reset_reason() 用 */
 #include "secrets.h"            /* WiFi / 服务器地址；复制 secrets.h.example 后填写 */
 
-/* ============================================================
- * 1. 摄像头引脚（AI Thinker ESP32-CAM 定义，不要改）
- * ============================================================ */
+/* 摄像头引脚（AI Thinker ESP32-CAM 定义，不要改） */
 #define PWDN_GPIO_NUM     32
 #define RESET_GPIO_NUM    -1
 #define XCLK_GPIO_NUM      0
@@ -79,82 +52,39 @@
 #define HREF_GPIO_NUM     23
 #define PCLK_GPIO_NUM     22
 
-/* ============================================================
- * 2. 和 STM32 通信的第二路串口
- * ============================================================ */
-#define STM32_RX_PIN   13       /* ESP32 收 <- 接 STM32 的 PB10(TX) */
-#define STM32_TX_PIN   12       /* ESP32 发 -> 接 STM32 的 PB11(RX) */
+/* 和 STM32 通信的第二路串口：GPIO13 接 PB10(USART3_TX)，GPIO12 接 PB11(USART3_RX) */
+#define STM32_RX_PIN   13
+#define STM32_TX_PIN   12
 #define STM32_BAUD     115200
 
 HardwareSerial STM32Serial(2);
 
-/* ============================================================
- * 3. ★ 图片上传配置（要改的就是这一块）
- * ============================================================ */
-/* 0 = 只拍照不上传（想先单独验证串口链路就用这个）
- * 1 = 拍照后 HTTP POST 到下面这个地址 */
+/* 图片上传：0 = 只拍照不上传（先单验串口链路用），1 = 拍照后 POST 到电脑 */
 #define UPLOAD_ENABLE      1
 
-/* 连【电脑开的移动热点】，必须 2.4GHz
- *
- * 为什么不用手机热点：手机热点的网段会变（我们先后遇到过
- * 10.82.0.x / 10.168.87.x / 10.230.36.x / 172.31.114.x），
- * 每次都得改 SERVER_IP 再重烧 ESP32，很折腾。
- *
- * Windows 移动热点的地址【永远是 192.168.137.1】，一劳永逸。
- * 设置方法：Windows 设置 -> 网络和 Internet -> 移动热点
- *          网络频段必须选【2.4GHz】（ESP32 只支持 2.4G） */
-/* 【必须改】电脑的 IP。用电脑自带热点的话，这个地址永远是
- * 192.168.137.1，不用再改。
- *
- *   这里只填一个裸 IP，不要写 http:// 、不要写端口、不要写 /upload，
- *   完整的 URL 由程序自己拼，免得格式写错。
- *
- *   如果你改用手机热点/路由器，才需要按下面方法找 IP：
- *     1. 电脑和 ESP32 连到【同一个】WiFi
- *     2. 双击运行 PC_Server/start_server.bat
- *     3. 它打印的「本机网卡」列表里，找一个和 ESP32 串口打印的
- *        IP 前三段相同的地址，填到这里
- *        （例：ESP32 是 172.31.114.251 -> 这里填 172.31.114.250）
- *
- *   ⚠️ 列表里如果有 VPN / 代理软件的虚拟网卡（名字像 astral、TAP、
- *      WireGuard 之类），那些地址【不要填】—— ESP32 只能走真实网卡。
- *
- *   ✅ 正确：   *   ❌ 错误：   */
-/* 下面两个一般不用改，要和 PC_Server/upload_server.py 里保持一致 */
+/* SERVER_IP 在 secrets.h 里填电脑的裸 IP（不带 http://、端口、路径，URL 由程序拼）。
+ * Windows 移动热点地址固定为 192.168.137.1，频段须为 2.4GHz；换其他热点则取
+ * 与 ESP32 前三段相同、且属于真实网卡的地址。 */
+/* 端口和路径要和 PC_Server/upload_server.py 保持一致 */
 #define SERVER_PORT       8080
 #define SERVER_PATH       "/upload"
 
-/* ============================================================
- * 3b. ★ 云端 AI 垃圾分类服务
- * ============================================================
- * 拍完照后把图片转成 Base64，POST 给队友部署在华为云上的
- * PyTorch 推理服务，拿回这属于哪一类垃圾，再让 STM32 开对应的桶盖。
- *
- *   请求： POST http://YOUR_AI_SERVER:5000/predict
- *          Header: Content-Type: application/json
- *          Body  : {"image":"<Base64 的 JPEG>"}
- *   响应： {"result":"其他垃圾","index":0}
- *
- * 走这条链路的是 ESP32 自己，不经过 STM32 —— STM32 手上没有图片，
- * 而且它只有 20KB RAM，绕一圈又慢又容易出错。
- * ============================================================ */
+/* 云端 AI 垃圾分类：拍完照把 JPEG 转 Base64，POST 给推理服务换回桶号。
+ *   请求 POST AI_URL（secrets.h），Content-Type: application/json，Body: {"image":"<Base64 JPEG>"}
+ *   响应 {"result":"其他垃圾","index":0}
+ * 请求由 ESP32 自己发，不经过 STM32（它没有图片，RAM 也只有 20KB）。 */
 #define AI_ENABLE      1
-#define AI_TIMEOUT_MS  20000
+#define AI_TIMEOUT_MS  20000    /* AI 请求超时，ms */
 
-#define WIFI_TIMEOUT_MS     15000
-#define UPLOAD_TIMEOUT_MS   15000
+#define WIFI_TIMEOUT_MS     15000   /* 单次 WiFi 连接超时，ms */
+#define UPLOAD_TIMEOUT_MS   15000   /* 图片上传超时，ms */
 
-/* ============================================================
- * 4. 拍照参数
- * ============================================================ */
-#define PHOTO_FRAMESIZE   FRAMESIZE_QVGA    /* 320x240：够识别，又省内存 */
+/* 拍照参数 */
+#define PHOTO_FRAMESIZE   FRAMESIZE_QVGA    /* 320x240，够识别又省内存 */
 #define PHOTO_QUALITY     12                /* 0~63，越小越清晰、文件越大 */
-#define PHOTO_FB_COUNT    1                 /* 没有 PSRAM 就保持 1 */
+#define PHOTO_FB_COUNT    1                 /* 帧缓冲数量，没有 PSRAM 就保持 1 */
 
-/* ============================================================
- * 5. 行缓冲（两个串口各一份）
- * ============================================================ */
+/* 行缓冲，两个串口各一份 */
 #define LINE_MAX   48
 #define PORT_UART0 0
 #define PORT_UART2 1
@@ -163,49 +93,23 @@ static char    lineBuf[2][LINE_MAX];
 static uint8_t lineLen[2] = {0, 0};
 static bool    cameraOk   = false;
 
-/* ============================================================
- * 5. WiFi 稳定性相关
- * ============================================================
- * 【为什么 ESP8266 稳、ESP32-CAM 不稳？】
- * 三个可能，按概率排：
- *   1. 供电 —— ESP32-CAM 的板载稳压很弱、电容很小，WiFi 发射
- *      瞬间的电流冲击会把电压拉下去，触发 brownout 复位。这一条
- *      下面的日志会直接告诉你（看 reset reason 是不是 BROWNOUT）。
- *   2. 天线 —— ESP32-CAM 用的是板上蛇形天线，很小，而且容易被
- *      摄像头排线、面包板、金属桌面遮挡。ESP-12E 的天线大得多。
- *      → 把板子天线那一端朝外、远离金属和面包板电源线试试。
- *   3. WiFi 配置 —— 这个下面都修好了。
- * ============================================================ */
-
-/* 发射功率。默认最大值；如果怀疑供电不足（老是 brownout），
- * 可以降到 WIFI_POWER_11dBm 试试 —— 峰值电流会小不少，
- * 代价是信号范围变短。可选值：
- *   WIFI_POWER_19_5dBm / 17dBm / 15dBm / 13dBm / 11dBm / 8_5dBm ... */
+/* WiFi 发射功率：怀疑供电不足（反复 brownout）时降到 WIFI_POWER_11dBm，
+ * 峰值电流会小一些，代价是信号范围变短 */
 #define WIFI_TX_POWER     WIFI_POWER_19_5dBm
 
-/* 每次重连失败后重新扫描的阈值：连着失败这么多次就彻底重置 WiFi 栈 */
+/* 连接失败达到这个次数就彻底重置一次 WiFi 栈 */
 #define WIFI_RESET_AFTER_FAILS   3
 
 static uint8_t wifiFailCount = 0;
 
-/* ESP32 Arduino 2.0.x 和 3.x 都用这套 arduino_event_id_t 名字，
- * 联合体成员也统一叫 wifi_sta_disconnected，所以不用做版本判断。
- * （踩过的坑：2.x 里不是 info.disconnected，那个是 ESP-IDF 原生
- *   system_event_info_t 的字段名，Arduino 封装时加了 wifi_sta_ 前缀） */
+/* 事件名在 ESP32 Arduino 2.0.x / 3.x 下一致，不需要版本判断 */
 #define EV_STA_START        ARDUINO_EVENT_WIFI_STA_START
 #define EV_STA_CONNECTED    ARDUINO_EVENT_WIFI_STA_CONNECTED
 #define EV_STA_GOT_IP       ARDUINO_EVENT_WIFI_STA_GOT_IP
 #define EV_STA_DISCONNECTED ARDUINO_EVENT_WIFI_STA_DISCONNECTED
 
-/* ------------------------------------------------------------
- * WiFi 事件回调 —— 这是排查"连不上"最有用的一段日志。
- * 尤其断开时的 reason 码，直接指出原因：
- *   201 = 找不到这个 AP（信号太弱 / SSID 写错 / 热点关了）
- *   202 = 认证失败（密码错）
- *   203 = 关联失败（AP 拒绝，可能是连接数满了）
- *   200 = beacon 超时（信号差 / 干扰）
- *   15  = 4-way 握手超时（常见于密码错或 AP 兼容性）
- * ------------------------------------------------------------ */
+/* WiFi 事件回调。断开 reason 码：201 找不到 AP，202 密码错，
+ * 203 被 AP 拒绝，200 beacon 超时，15 四次握手超时。 */
 static void wifiEvent(WiFiEvent_t event, WiFiEventInfo_t info)
 {
     uint8_t reason;
@@ -244,10 +148,7 @@ static void wifiEvent(WiFiEvent_t event, WiFiEventInfo_t info)
     }
 }
 
-/* ------------------------------------------------------------
- * 扫一遍周围的 AP，打印 SSID / 信道 / 信号强度
- * 这条日志能直接回答"到底看不看得见热点、信号有多强"
- * ------------------------------------------------------------ */
+/* 扫描周围 AP，打印 SSID / 信道 / 信号强度 */
 static void wifiScan(void)
 {
     int n;
@@ -287,13 +188,7 @@ static void wifiScan(void)
     }
 }
 
-/* ------------------------------------------------------------
- * 连接（带完整的失败恢复）
- *
- * 原来只调 WiFi.begin() 然后就等 —— 反复这样调而不先 disconnect，
- * ESP32 的 WiFi 栈会卡在中间状态，这正是"偶尔连不上、重启又好了"
- * 的典型原因。
- * ------------------------------------------------------------ */
+/* 连接 WiFi，带失败恢复 */
 static bool wifiConnect(void)
 {
     unsigned long t0;
@@ -303,7 +198,6 @@ static bool wifiConnect(void)
         return true;
     }
 
-    /* 连续失败几次就彻底重置一次 WiFi 栈，比一直重试有效 */
     if (wifiFailCount >= WIFI_RESET_AFTER_FAILS)
     {
         Serial.println("[WIFI] 反复失败，彻底重置 WiFi 栈");
@@ -316,7 +210,7 @@ static bool wifiConnect(void)
         wifiFailCount = 0;
     }
 
-    /* 关键：每次连之前先断开，别让上一次的残留状态干扰 */
+    /* 先断开，避免上一次的残留状态让 WiFi 栈卡住 */
     WiFi.disconnect(false, false);
     delay(100);
 
@@ -345,29 +239,22 @@ static bool wifiConnect(void)
 /* 上电初始化 WiFi 栈（只调一次） */
 static void wifiSetup(void)
 {
-    /* 默认会把 WiFi 凭据写进 NVS flash，反复连接会磨损 flash，
-     * 也可能残留旧配置，这里关掉 */
+    /* 不把凭据写进 NVS flash：减少磨损，也不残留旧配置 */
     WiFi.persistent(false);
 
     WiFi.mode(WIFI_STA);
 
-    /* 【重要】关掉 modem sleep。这一项对某些手机热点/路由器是
-     * 决定性的 —— 开着省电模式时，ESP32 会周期性不进 beacon，
-     * 表现就是"连上了又掉、或者干脆连不上"。代价是功耗高一点，
-     * 但我们是插电的，无所谓。 */
+    /* 关掉 modem sleep，否则会周期性错过 beacon，表现为连上又掉 */
     WiFi.setSleep(false);
 
     WiFi.setAutoReconnect(true);
 
     WiFi.onEvent(wifiEvent);
 
-    /* 发射功率（见上面 WIFI_TX_POWER 的说明） */
     WiFi.setTxPower(WIFI_TX_POWER);
 }
 
-/* ============================================================
- * 小工具
- * ============================================================ */
+/* 串口回复小工具 */
 static void reply(Stream &out, const char *msg)
 {
     out.print(msg);
@@ -387,10 +274,7 @@ static void replyf(Stream &out, const char *fmt, ...)
     out.print("\r\n");
 }
 
-/* ============================================================
- * 把 SERVER_IP / SERVER_PORT / SERVER_PATH 拼成完整 URL
- * 拼一次就够了，之后一直复用
- * ============================================================ */
+/* 把 SERVER_IP / SERVER_PORT / SERVER_PATH 拼成完整 URL，只拼一次，之后复用 */
 static const char *serverUrl(void)
 {
     static char url[96];
@@ -406,9 +290,7 @@ static const char *serverUrl(void)
     return url;
 }
 
-/* ============================================================
- * 把一张 JPEG 用 HTTP POST 发给电脑上的接收服务
- * ============================================================ */
+/* 把一张 JPEG raw body POST 给电脑接收服务，HTTP 2xx 视为成功 */
 static bool uploadPhoto(camera_fb_t *fb)
 {
     HTTPClient http;
@@ -436,9 +318,7 @@ static bool uploadPhoto(camera_fb_t *fb)
     return ok;
 }
 
-/* ============================================================
- * 云端 AI 分类
- * ============================================================ */
+/* 云端 AI 分类 */
 
 /* Unicode 码点 -> UTF-8 字节，返回写了几字节 */
 static uint8_t utf8Encode(uint32_t cp, char *out)
@@ -476,14 +356,8 @@ static int hexVal(char c)
     return -1;
 }
 
-/* ------------------------------------------------------------
- * 从返回的 JSON 里抠出 "result" 字段的值
- *
- * 为什么不能直接 strstr 找中文：
- *   Flask 的 jsonify 默认 ensure_ascii=True，中文会被转义成
- *   \u53ef\u56de\u6536\u7269 这种形式。所以这里顺手把
- *   \uXXXX 还原成 UTF-8，两种返回格式就都能认了。
- * ------------------------------------------------------------ */
+/* 从返回的 JSON 里取出 "result" 字段值。Flask 的 jsonify 默认
+ * ensure_ascii=True，中文可能是 \uXXXX 转义，这里一并还原成 UTF-8。 */
 static bool jsonGetResult(const char *json, char *out, size_t outSize)
 {
     const char *p = strstr(json, "\"result\"");
@@ -552,16 +426,8 @@ static bool jsonGetResult(const char *json, char *out, size_t outSize)
     return (n > 0);
 }
 
-/* ------------------------------------------------------------
- * 类别名 -> 桶编号
- *   1 = 可回收物   2 = 厨余垃圾   3 = 其他垃圾   4 = 有害垃圾
- *   0 = 认不出来
- *
- * 用【关键词】而不是完整字符串匹配，这样队友返回
- * "其他垃圾" / "其他" / "干垃圾" 都能认出来，不会因为多一个
- * "垃圾" 两个字就开不了盖。顺序也有讲究：先判断更有特征的
- * "可回收/厨余/有害/湿/干"，最后才用泛化的 "其他" 兜底。
- * ------------------------------------------------------------ */
+/* 类别名 -> 桶编号：1 可回收 2 厨余 3 其他 4 有害，0 认不出来。
+ * 用关键词匹配，"其他"/"干垃圾" 等写法都能认；先判特征词，"其他" 兜底。 */
 static uint8_t classToBin(const char *name)
 {
     if (name == NULL)
@@ -579,9 +445,7 @@ static uint8_t classToBin(const char *name)
     return 0;
 }
 
-/* ------------------------------------------------------------
- * 把一张 JPEG 转 Base64 后 POST 给 AI 服务，返回桶编号（0 = 失败）
- * ------------------------------------------------------------ */
+/* 把一张 JPEG 转 Base64 后 POST 给 AI 服务，返回桶编号（0 = 失败） */
 static uint8_t aiClassify(camera_fb_t *fb)
 {
     HTTPClient http;
@@ -625,7 +489,7 @@ static uint8_t aiClassify(camera_fb_t *fb)
     }
     snprintf(body, b64Len + 32u, "{\"image\":\"%s\"}", b64);
 
-    free(b64);              /* 拼完 JSON 就能放掉，省内存 */
+    free(b64);
     b64 = NULL;
 
     http.begin(AI_URL);
@@ -640,8 +504,7 @@ static uint8_t aiClassify(camera_fb_t *fb)
     {
         String resp = http.getString();
 
-        /* 把原始响应打出来 —— 中文到底是 UTF-8 还是 \uXXXX，
-         * 看一眼日志就知道了，方便排查 */
+        /* 打印原始响应，便于确认中文是 UTF-8 还是 \uXXXX */
         Serial.printf("[AI] resp = %s\r\n", resp.c_str());
 
         if (jsonGetResult(resp.c_str(), result, sizeof(result)))
@@ -656,8 +519,7 @@ static uint8_t aiClassify(camera_fb_t *fb)
     }
     else if (code < 0)
     {
-        /* HTTPClient 用负数表示本地错误，和 HTTP 状态码不是一回事。
-         * 分清楚"连不上"和"连上了但服务器不回"，排查方向完全不同。 */
+        /* HTTPClient 用负数表示本地错误，和 HTTP 状态码不是一回事 */
         Serial.printf("[AI] 本地错误 %d  (%s)\r\n",
                       code,
                       (code == HTTPC_ERROR_CONNECTION_REFUSED)
@@ -681,9 +543,7 @@ static uint8_t aiClassify(camera_fb_t *fb)
     return bin;
 }
 
-/* ============================================================
- * 拍照（可选上传）
- * ============================================================ */
+/* 拍照，按需上传并调用云端 AI 分类 */
 static bool doShoot(Stream &out)
 {
     camera_fb_t *fb;
@@ -694,18 +554,18 @@ static bool doShoot(Stream &out)
 
     if (!cameraOk)
     {
-        reply(out, "FAIL,1");       /* 1 = 摄像头没初始化成功 */
+        reply(out, "FAIL,1");
         return false;
     }
 
     fb = esp_camera_fb_get();
     if (fb == NULL)
     {
-        reply(out, "FAIL,2");       /* 2 = 取帧失败（内存不足/传感器异常）*/
+        reply(out, "FAIL,2");
         return false;
     }
 
-    /* ---------- 1. 先把图传给电脑（局域网，很快）---------- */
+    /* 1. 先上传到电脑（局域网，很快） */
 #if UPLOAD_ENABLE
     upTried = true;
     if (wifiConnect())
@@ -723,7 +583,7 @@ static bool doShoot(Stream &out)
         replyf(out, "SHOT,%u", (unsigned)fb->len);
     }
 
-    /* ---------- 2. 再交给云端 AI 分类 ---------- */
+    /* 2. 再交给云端 AI 分类 */
 #if AI_ENABLE
     aiTried = true;
     if (wifiConnect())
@@ -732,9 +592,7 @@ static bool doShoot(Stream &out)
     }
 #endif
 
-    /* bin = 1~4 表示识别出的桶号，0 表示没认出来/服务不可用。
-     * 无论成功失败都要告诉 STM32 一声，这样它那边能给出"识别失败"
-     * 的提示，不会一直干等。 */
+    /* bin 1~4 为识别出的桶号，0 表示没认出来；失败也要回 CLASS，避免 STM32 干等 */
     if (aiTried)
     {
         replyf(out, "CLASS,%u", (unsigned)bin);
@@ -744,9 +602,7 @@ static bool doShoot(Stream &out)
     return true;
 }
 
-/* ============================================================
- * 命令分发
- * ============================================================ */
+/* 命令分发 */
 static void handleLine(char *line, Stream &out)
 {
     char *p;
@@ -780,13 +636,11 @@ static void handleLine(char *line, Stream &out)
     }
     else if (strcmp(line, "SCAN") == 0)
     {
-        /* 重新扫一遍 WiFi，排查信号问题用 */
         wifiScan();
         replyf(out, "SCAN,%d", WiFi.RSSI());
     }
     else if (strcmp(line, "WIFI") == 0)
     {
-        /* 报告当前 WiFi 状态：连接状态 + 信号强度 + IP */
         replyf(out, "WIFI,%d,%d,%s",
                (WiFi.status() == WL_CONNECTED) ? 1 : 0,
                WiFi.RSSI(),
@@ -798,9 +652,7 @@ static void handleLine(char *line, Stream &out)
     }
 }
 
-/* ============================================================
- * 轮询一个串口，按行切分后交给 handleLine
- * ============================================================ */
+/* 轮询一个串口，非阻塞读：loop 里两个口都要及时响应，不能整行等 */
 static void pollPort(Stream &in, Stream &out, uint8_t idx)
 {
     char c;
@@ -835,9 +687,7 @@ static void pollPort(Stream &in, Stream &out, uint8_t idx)
     }
 }
 
-/* ============================================================
- * 初始化
- * ============================================================ */
+/* 初始化：串口、摄像头、WiFi */
 void setup()
 {
     camera_config_t config;
@@ -850,13 +700,7 @@ void setup()
     Serial.println();
     Serial.println("[BOOT] f103_camera starting...");
 
-    /* ---------- 上次是怎么复位的？----------
-     * 这条日志能一眼看出"网络不稳"是不是电源问题：
-     *   BROWNOUT(9)  = 电压被拉低触发的复位  -> 供电不足，要加大电容/换电源
-     *   PANIC(4)     = 程序崩了
-     *   TASK_WDT(6)  = 卡死看门狗超时
-     *   POWERON(1)   = 正常上电
-     * 反复看到 BROWNOUT，那就别再折腾 WiFi 配置了，先解决供电。 */
+    /* 上次复位原因：反复 BROWNOUT(9) 说明供电不足，先解决电源再查 WiFi */
     reason = esp_reset_reason();
     Serial.printf("[BOOT] reset reason = %d  (%s)\r\n",
                   (int)reason,
@@ -871,7 +715,7 @@ void setup()
 
     STM32Serial.begin(STM32_BAUD, SERIAL_8N1, STM32_RX_PIN, STM32_TX_PIN);
 
-    /* ---------------- 摄像头配置 ---------------- */
+    /* 摄像头配置：引脚、20MHz XCLK、JPEG 输出、分辨率/质量/帧缓冲 */
     config.ledc_channel = LEDC_CHANNEL_0;
     config.ledc_timer   = LEDC_TIMER_0;
 
@@ -910,36 +754,32 @@ void setup()
     if (err != ESP_OK)
     {
         Serial.printf("[ERR] camera init failed 0x%x\r\n", err);
-        reply(STM32Serial, "FAIL,3");    /* 3 = 摄像头初始化失败 */
+        reply(STM32Serial, "FAIL,3");
         cameraOk = false;
         return;
     }
 
     cameraOk = true;
 
-    /* 【关键】丢掉开机第一帧 —— 传感器刚上电时第一帧经常是花的，
-     * 不丢掉的话第一次拍照拿到的就是一张废图。 */
+    /* 丢掉开机第一帧：传感器刚上电时第一帧常是花的 */
     fb = esp_camera_fb_get();
     if (fb != NULL)
     {
         esp_camera_fb_return(fb);
     }
 
-    /* 先把 "我在" 告诉 STM32：WiFi 可能要连十几秒，不能让它等，
-     * 否则 OLED 上会一直显示 CAM:-- 让人以为模块没起来。
-     * （拍照本身不依赖 WiFi，没网时 SHOOT 会回 ,ERR） */
+    /* 先报 READY：WiFi 可能要连十几秒，不能让 STM32 干等。
+     * 拍照本身不依赖 WiFi，没网时 SHOOT 会回 ,ERR */
     Serial.println("[OK] camera ready");
     reply(STM32Serial, "READY");
 
 #if UPLOAD_ENABLE
-    /* 把最终拼出来的上传地址打印出来，配置写错了这里一眼就能看见 */
+    /* 打印拼好的上传地址，配置写错一眼能看到 */
     Serial.printf("[CFG] upload url = %s\r\n", serverUrl());
 
-    /* 先把 WiFi 栈配好（关省电、不写 flash、注册事件回调），再连 */
     wifiSetup();
 
-    /* 上电先扫一遍，看目标热点在不在、信号多强。
-     * 这一步能直接区分"看不见热点"和"看得见但连不上"。 */
+    /* 上电先扫一遍，确认目标热点可见、信号多强 */
     wifiScan();
 
     if (wifiConnect())
@@ -960,9 +800,7 @@ void setup()
     reply(Serial, "READY");
 }
 
-/* ============================================================
- * 主循环
- * ============================================================ */
+/* 主循环：轮询两个串口 */
 void loop()
 {
     pollPort(Serial, Serial, PORT_UART0);              /* 电脑 / 底座 USB */

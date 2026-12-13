@@ -1,18 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-============================================================
- history_store.py —— 满溢度历史（本地 SQLite）
-============================================================
-
-网关每分钟把设备影子里的四个满溢度存一条，页面画 24 小时曲线。
-只存在本机 网页展示/history.db，不上传、不入库（.gitignore 已排除）。
-
-为什么不放内存：
-    关掉网关再打开，曲线还在，答辩演示不用"等十分钟攒数据"。
-
-注意：这里的连接都显式 close()，不要用 `with sqlite3.connect(...)`——
-它只提交事务、不关连接，Windows 上会一直占着文件，删都删不掉。
+满溢度历史存储（本地 SQLite）：网关每分钟写一条，页面据此画 24 小时曲线。
+数据保存在同目录 history.db，不上传、不入库（.gitignore 已排除）。
+连接必须显式 close()：`with sqlite3.connect(...)` 只提交事务不关连接，
+Windows 上会一直占用文件。写入用 _LOCK 串行化。
 """
 from __future__ import annotations
 
@@ -68,10 +60,7 @@ def last_ts() -> int:
 
 
 def record(properties: Dict[str, Any], min_gap_sec: int = 55) -> bool:
-    """存一条样本；距上一条不足 min_gap_sec 就跳过。
-
-    返回 True 表示真的写了，False 表示被节流或数据不全。
-    """
+    """存一条样本；距上一条不足 min_gap_sec 秒则跳过，返回是否真的写入。"""
     levels = {}
     for key, name in (
         ("recyclable", "recyclable_fill_level"),

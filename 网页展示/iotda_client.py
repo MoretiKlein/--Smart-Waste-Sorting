@@ -1,38 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-============================================================
  iotda_client.py —— 华为云 IoTDA 应用侧客户端（设备影子 + 命令）
-============================================================
 
-【为什么需要这一层】
-    浏览器不能直接调 IoTDA 应用侧 API —— 它要求 AK/SK 签名。
-    把密钥写进网页 JS，等于公开给每个打开页面的人。
-    所以由这个本机进程代持密钥，网页只跟本进程说话。
+ 浏览器不能直接调 IoTDA 应用侧 API（需 AK/SK 签名），密钥由本机进程代持。
+ 读：GET  /v5/iot/{project_id}/devices/{device_id}/shadow    设备影子
+ 写：POST /v5/iot/{project_id}/devices/{device_id}/commands  同步命令
+ 读影子而不查设备属性：STM32 端没实现属性查询订阅，ListProperties 会 20 秒超时。
 
-【两条链路】
-    读：GET  /v5/iot/{project_id}/devices/{device_id}/shadow   设备影子
-    写：POST /v5/iot/{project_id}/devices/{device_id}/commands  同步命令
-
-    读数据为什么用"影子"而不是"查询设备属性"：
-        查询设备属性（ListProperties）是平台主动去问设备，STM32 端
-        没有实现属性查询订阅，会 20 秒超时。设备影子里存着设备最近
-        一次上报的 reported 区，读它不打扰设备，也能拿到离线前的值。
-
-【依赖：只装一次】
-    pip install huaweicloudsdkcore huaweicloudsdkiotda ^
-        -i https://repo.huaweicloud.com/repository/pypi/simple
-
-    走华为云镜像，国内下载通常几十秒；官方源在国内可能很慢。
-
-【凭据放哪】
-    网页展示/config_local.py（.gitignore 已排除，不会入库）
-    模板见 网页展示/config_local.py.example
-
-【不改固件】
-    读影子、发 control_lid 都是 IoTDA 平台能力，
-    STM32 端不需要知道网页的存在。
-============================================================
+ 依赖：pip install huaweicloudsdkcore huaweicloudsdkiotda ^
+       -i https://repo.huaweicloud.com/repository/pypi/simple
+ 凭据：网页展示/config_local.py（.gitignore 已排除），模板见 config_local.py.example
 """
 
 from __future__ import annotations
@@ -49,10 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-# ============================================================
-# 默认值（设备 ID / 服务 ID 的真实来源是 HardWare/App_Config.h，
-# 这里只是 App_Config.h 读不到时的兜底）
-# ============================================================
+# 默认值：真实设备 ID / 服务 ID 来自 HardWare/App_Config.h，这里是读不到时的兜底
 DEFAULT_DEVICE_ID = "YOUR_DEVICE_ID"
 DEFAULT_SERVICE_ID = "device_control_service"
 DEFAULT_REGION = "cn-north-4"
@@ -74,7 +49,7 @@ _SDK_CACHE: Any = None
 
 
 class IotdaError(Exception):
-    """带"人话解释"的异常：自检脚本和网页直接展示 message + hint。"""
+    """异常带 message 与 hint，自检脚本和网页都直接展示。"""
 
     def __init__(self, message: str, hint: str = ""):
         super().__init__(message)
@@ -85,9 +60,7 @@ class IotdaError(Exception):
         return {"error": self.message, "hint": self.hint}
 
 
-# ============================================================
 # 配置
-# ============================================================
 @dataclass
 class IotdaConfig:
     ak: str
@@ -102,18 +75,14 @@ class IotdaConfig:
 
     @property
     def masked_ak(self) -> str:
-        """日志里只露头尾，避免整串密钥进截图/终端历史。"""
+        """日志里只露 AK 头尾，避免整串密钥外泄。"""
         if len(self.ak) <= 8:
             return "****"
         return self.ak[:4] + "****" + self.ak[-4:]
 
 
 def _read_app_config() -> Dict[str, str]:
-    """从 HardWare/App_Config.h 读设备 ID / 服务 ID / MQTT 域名。
-
-    这样设备信息只有一份真相：改 App_Config.h 就够了，
-    不用在 Python 里再抄一遍。
-    """
+    """从 HardWare/App_Config.h 读设备 ID / 服务 ID / MQTT 域名，设备信息只留这一份来源。"""
     path = os.path.join(HERE, os.pardir, "HardWare", "App_Config.h")
     values = {
         "device_id": DEFAULT_DEVICE_ID,
@@ -142,11 +111,7 @@ def _endpoint_to_region(endpoint: str) -> str:
 
 
 def _derive_endpoint_from_device_host(host: str) -> str:
-    """设备侧地址 -> 应用侧地址。
-
-    `...iotda-device.cn-north-4...`  ->  `...iotda-app.cn-north-4...`
-    （不同区域/版本前缀都能保留，只换中间那一段）
-    """
+    """设备侧地址转应用侧地址：把 iotda-device 换成 iotda-app，其余前缀保留。"""
     if not host:
         return ""
     if "iotda-device" in host:
@@ -156,14 +121,14 @@ def _derive_endpoint_from_device_host(host: str) -> str:
 
 def _load_local_config() -> Dict[str, Any]:
     try:
-        import config_local as local  # noqa: WPS433  (运行时按需导入)
+        import config_local as local  # noqa: WPS433
     except ImportError:
         return {}
     return {name: getattr(local, name) for name in dir(local) if name.isupper()}
 
 
 def load_config() -> IotdaConfig:
-    """读配置并做最基本的校验。缺 AK/SK 时直接给出"去哪填"的提示。"""
+    """读配置并做最基本校验；缺 AK/SK 时提示去哪填。"""
     local = _load_local_config()
     app = _read_app_config()
 
@@ -202,11 +167,8 @@ def load_config() -> IotdaConfig:
     if not endpoint.startswith("http"):
         endpoint = "https://" + endpoint
 
-    # 【重要】Instance-Id 头默认不发。
-    # 实测这台设备的实例地址前缀是 xxxxx，但它并不是要填进
-    # Instance-Id 的实例 ID —— 带上它反而会被平台判成 403
-    # IOTDA.000021（User not found by IAM token）。只有控制台明确
-    # 标了"实例 ID"并且接口要求时才在 config_local.py 里手工填。
+    # Instance-Id 头默认不发：填错实例 ID 会被平台判 403 IOTDA.000021。
+    # 只有控制台明确标了实例 ID 且接口要求时，才在 config_local.py 里填。
     if not instance_id:
         instance_id = ""
 
@@ -226,11 +188,9 @@ def load_config() -> IotdaConfig:
     )
 
 
-# ============================================================
 # SDK 装载
-# ============================================================
 def _sdk():
-    """延迟导入 SDK：没装的时候不是 ImportError 崩掉，而是给人话提示。"""
+    """延迟导入 SDK；没装依赖时抛 IotdaError 而不是 ImportError。"""
     global _SDK_CACHE
     if _SDK_CACHE is not None:
         return _SDK_CACHE
@@ -246,7 +206,7 @@ def _sdk():
             ShowDeviceRequest,
             ShowDeviceShadowRequest,
         )
-    except ImportError as exc:  # pragma: no cover - 只在没装依赖时走到
+    except ImportError as exc:  # pragma: no cover
         raise IotdaError(
             "缺少华为云 Python SDK",
             "在 网页展示 目录执行（走华为云镜像，国内速度快）：\n"
@@ -274,11 +234,8 @@ def _sdk():
 def _build_client(cfg: IotdaConfig):
     """建一个 API 客户端。
 
-    关于 derived_auth：
-      标准版/企业版的接入域名带实例前缀（通常是数字开头，比如
-      xxxxx.st1.iotda-app...），这种地址 SDK 需要用"衍生 AK/SK"
-      签名，否则会 401；基础版域名（iotda-app.cn-north-4...）用普通签名。
-      auto = 交给 SDK 自带的判断规则，on/off 可以强制指定。
+    derived_auth：接入域名带实例前缀的标准版/企业版要衍生 AK/SK 签名，否则 401；
+    基础版用普通签名。auto 交给 SDK 判断，on/off 强制指定。
     """
     sdk = _sdk()
     creds = sdk.BasicCredentials(cfg.ak, cfg.sk, cfg.project_id)
@@ -297,7 +254,7 @@ def _build_client(cfg: IotdaConfig):
 
 
 def _clean(value: Optional[str]) -> Optional[str]:
-    """SDK 对 None 会跳过；空串会原样发出去，所以统一转成 None。"""
+    """SDK 跳过 None，但会原样发送空串，所以统一转成 None。"""
     return value or None
 
 
@@ -354,7 +311,7 @@ def _translate_error(exc: Exception, cfg: IotdaConfig) -> IotdaError:
 
 
 def _run(cfg: IotdaConfig, fn):
-    """统一跑一次 API 调用，并把异常翻译成人话。"""
+    """统一跑一次 API 调用，把 SDK 异常翻译成 IotdaError。"""
     client = _build_client(cfg)
     try:
         return fn(client)
@@ -364,20 +321,9 @@ def _run(cfg: IotdaConfig, fn):
         raise _translate_error(exc, cfg) from exc
 
 
-# ============================================================
 # 读：设备影子 / 设备状态
-# ============================================================
 def fetch_shadow(cfg: IotdaConfig) -> Dict[str, Any]:
-    """读设备影子 reported 区。
-
-    返回：
-        {
-          "properties": {...},      # 4 个满溢度 + lid_status
-          "event_time": "20261125T081000Z",
-          "data_age_sec": 12,       # 影子距现在多久（设备 10 秒上报一次）
-          "service_id": "..."
-        }
-    """
+    """读设备影子 reported 区，返回 properties / event_time / data_age_sec / service_id。"""
     sdk = _sdk()
     request = sdk.ShowDeviceShadowRequest(
         device_id=cfg.device_id,
@@ -442,16 +388,13 @@ def _age_seconds(event_time: Optional[str]) -> Optional[int]:
     return max(0, int((datetime.now(timezone.utc) - stamp).total_seconds()))
 
 
-# ============================================================
-# 写：同步命令（三道命令共用一条通道）
-# ============================================================
+# 写：同步命令（三条命令共用一条通道）
 def _send_command(cfg: IotdaConfig, command_name: str,
                   paras: Dict[str, Any]) -> Dict[str, Any]:
     """下发一条同步命令，并检查平台带回的 error_code。
 
-    平台返回 200 不代表设备执行了：设备 20 秒内没回应时会带回
-    IOTDA.014111（命令超时）。这种情况必须当失败处理，否则页面会
-    显示"成功"，而设备根本没动。
+    200 不代表设备执行了：设备 20 秒内没回应会带回 IOTDA.014111，
+    必须当失败处理，否则页面显示成功而设备没动。
     """
     sdk = _sdk()
     body = sdk.DeviceCommandRequest(
@@ -487,28 +430,21 @@ def _send_command(cfg: IotdaConfig, command_name: str,
 
 
 def send_lid(cfg: IotdaConfig, bin_id: int, lid_on: bool) -> Dict[str, Any]:
-    """下发 control_lid 同步命令。
-
-    bin_id : 1~4 对应四个桶；0 = 四路一起动作（固件会错开 300ms 逐个动）
-    lid_on : True 开盖 / False 关盖
-    """
+    """下发 control_lid：bin_id 1~4 对应四个桶，0 = 四路一起动；lid_on 开/关盖。"""
     if bin_id not in (0, 1, 2, 3, 4):
         raise IotdaError("bin_id 只能是 0~4", "0 表示四路一起动作。")
 
     return _send_command(cfg, COMMAND_CONTROL_LID, {
-        # 固件用的是自制 JSON 解析，bool/int 和字符串都能认；
-        # 这里保持 JSON 原生类型，和云端控制台下发的一致
+        # 固件用自制 JSON 解析，bool/int 和字符串都认；这里保持 JSON 原生类型
         "lid_switch": bool(lid_on),
         "bin_id": int(bin_id),
     })
 
 
 def send_photo(cfg: IotdaConfig) -> Dict[str, Any]:
-    """让 ESP32-CAM 拍一张照（take_photo 无参数）。
+    """让 ESP32-CAM 拍照（take_photo 无参数）。
 
-    注意：命令成功的语义是"已排队"，不是"照片已经拍好"。
-    实际结果看 OLED 上的 Shot:xxxx，或者 PC_Server/received_photos 里
-    有没有新文件。
+    命令成功的语义是"已排队"而非"已拍好"；实际结果看 received_photos 里有没有新文件。
     """
     return _send_command(cfg, COMMAND_TAKE_PHOTO, {})
 

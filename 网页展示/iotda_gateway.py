@@ -1,36 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-============================================================
  iotda_gateway.py —— 本机网页网关（看满溢度 + 开关四个桶盖）
-============================================================
 
-它做三件事：
-    1. 托管网页（网页展示/web/index.html）
-    2. GET  /api/status  读 IoTDA 设备影子，返回 4 个满溢度 + 桶盖状态
-    3. POST /api/lid     下发 control_lid 同步命令，开/关指定桶盖
+ 托管 网页展示/web/index.html；GET /api/status 读设备影子，返回满溢度和桶盖状态；
+ POST /api/lid 下发 control_lid 同步命令。浏览器不能直连 IoTDA 应用侧 API
+ （需 AK/SK 签名、无 CORS），密钥由本机进程代持。
 
-【为什么要有这一层】
-    浏览器直连 IoTDA 应用侧 API 需要 AK/SK 签名 + 没有 CORS，
-    密钥也不能放进网页。所以由本机 Python 代持密钥，网页只跟它说话。
-
-【局域网访问】
-    默认监听 0.0.0.0:8765，同一 Wi-Fi 的手机/平板用
-    http://<电脑局域网IP>:8765 就能打开。
-    只想本机用：加 --local（只监听 127.0.0.1）。
-
-    注意：页面没有登录，同一网络里的人都能开关桶盖，
-    只在信得过的网络里用；第一次运行 Windows 会弹防火墙提示，要允许。
-
-【用法】
-    pip install huaweicloudsdkcore huaweicloudsdkiotda ^
-        -i https://repo.huaweicloud.com/repository/pypi/simple
-    python iotda_check.py            # 先自检
-    python iotda_gateway.py          # 再开网页
-    浏览器打开 http://127.0.0.1:8765
-
-    --mock   用假数据预览页面（不动真实设备，不需要 AK/SK）
-============================================================
+ 用法：pip install huaweicloudsdkcore huaweicloudsdkiotda ^
+          -i https://repo.huaweicloud.com/repository/pypi/simple
+       python iotda_check.py && python iotda_gateway.py   # 再打开 http://127.0.0.1:8765
+       --mock 用假数据预览页面，不动真实设备，不需要 AK/SK
+ 默认监听 0.0.0.0:8765，--local 只监听 127.0.0.1；页面无登录，只在信得过的网络用，
+ 首次运行 Windows 会弹防火墙提示，要允许。
 """
 
 from __future__ import annotations
@@ -65,7 +47,7 @@ PHOTO_DIR = os.path.join(HERE, os.pardir, "PC_Server", "received_photos")
 PHOTO_LIMIT = 12
 
 DEFAULT_PORT = 8765
-STATUS_CACHE_SEC = 2.0        # 多个标签页同时刷新时，别把 IoTDA 打爆
+STATUS_CACHE_SEC = 2.0        # 缓存，避免多个标签页同时刷新时打爆 IoTDA
 COMMAND_MIN_GAP_SEC = 0.8     # 防连点：两条命令至少隔 0.8 秒
 
 MOCK = False
@@ -84,9 +66,7 @@ _mock_state = {
 }
 
 
-# ============================================================
 # 小工具
-# ============================================================
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -104,7 +84,7 @@ def demo_enabled() -> bool:
 
 
 def lan_ip() -> str:
-    """拿一个局域网 IP，用来打印手机访问地址（不真正发包）。"""
+    """取局域网 IP 打印手机访问地址（不真正发包）。"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.connect(("8.8.8.8", 80))
@@ -180,9 +160,7 @@ def make_qr_svg(text: str) -> bytes:
     return buffer.getvalue()
 
 
-# ============================================================
 # 状态：真实数据
-# ============================================================
 def _build_status() -> dict:
     cfg = iotda.load_config()
     shadow = iotda.fetch_shadow(cfg)
@@ -210,7 +188,7 @@ def _build_status() -> dict:
 
 
 def get_status() -> dict:
-    """带 2 秒缓存的版本，避免多个页面同时轮询时把 API 打爆。"""
+    """带 2 秒缓存，避免多个页面同时轮询打爆 API。"""
     with _status_lock:
         cached = _status_cache["data"]
         if cached is not None and (time.time() - _status_cache["ts"]) < STATUS_CACHE_SEC:
@@ -224,9 +202,7 @@ def get_status() -> dict:
     return data
 
 
-# ============================================================
-# 状态：假数据（--mock，用来看页面效果）
-# ============================================================
+# 状态：假数据（--mock）
 def _mock_status() -> dict:
     rng = _mock_state["rng"]
     props = {}
@@ -252,9 +228,7 @@ def _mock_status() -> dict:
     }
 
 
-# ============================================================
 # 命令
-# ============================================================
 def _check_command_gap() -> None:
     """所有命令共用的防连点：两条命令至少隔 COMMAND_MIN_GAP_SEC 秒。"""
     global _last_command_ts
@@ -302,7 +276,7 @@ def _clear_status_cache() -> None:
 
 
 def send_photo_command() -> dict:
-    """让 ESP32-CAM 拍一张（命令只表示"已排队"，照片要过几秒才出现）。"""
+    """让 ESP32-CAM 拍一张；命令只表示"已排队"，照片要过几秒才出现。"""
     _check_command_gap()
     if MOCK:
         time.sleep(0.4)
@@ -320,7 +294,6 @@ def send_photo_command() -> dict:
 
 
 def send_interval_command(seconds: int) -> dict:
-    """修改设备上报周期（秒）。"""
     _check_command_gap()
     if MOCK:
         _mock_state["interval"] = int(seconds)
@@ -363,8 +336,7 @@ def list_photos(limit: int = PHOTO_LIMIT):
 def _history_loop() -> None:
     """每分钟存一条满溢度，供页面画 24 小时曲线。
 
-    只存"新鲜的"影子（距上次上报 ≤180 秒），否则设备离线时会把
-    同一个旧值重复存成一条直线。
+    只存距上次上报 ≤180 秒的新鲜影子，否则设备离线时会把同一个旧值灌成直线。
     """
     last_event = None
     while True:
@@ -382,7 +354,6 @@ def _history_loop() -> None:
 
 
 def _mock_history(hours: int = 24):
-    """演示模式下的假曲线，方便先看图表效果。"""
     now = int(time.time())
     hours = max(1, min(168, int(hours)))
     count = 120
@@ -401,17 +372,15 @@ def _mock_history(hours: int = 24):
     return points
 
 
-# ============================================================
 # HTTP
-# ============================================================
 class Handler(BaseHTTPRequestHandler):
     server_version = "TrashGateway/1.0"
 
-    # 日志只留一行，别把浏览器请求全刷屏
+    # 日志只留一行，避免刷屏
     def log_message(self, fmt, *args):  # noqa: A003
         sys.stderr.write("[%s] %s\n" % (now_iso(), fmt % args))
 
-    # ---------- 响应工具 ----------
+    # 响应工具
     def _send_bytes(self, status: int, body: bytes, content_type: str) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -427,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self._send_bytes(status, body, "application/json; charset=utf-8")
 
-    # ---------- 路由 ----------
+    # 路由
     def do_GET(self):  # noqa: N802
         path = urlparse(self.path).path
 
@@ -516,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json({"ok": False, "error": "内部错误：%s" % exc}, 500)
         return self._send_json({"ok": True, "seconds": seconds, **result})
 
-    # ---------- 具体实现 ----------
+    # 具体实现
     def _serve_index(self) -> None:
         try:
             with open(INDEX_PATH, "rb") as f:
@@ -702,9 +671,7 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
 
-# ============================================================
 # 启动
-# ============================================================
 def print_banner(host: str, port: int) -> None:
     print("=" * 62)
     print("  智能垃圾分类 · 云端监控（本机网关）")

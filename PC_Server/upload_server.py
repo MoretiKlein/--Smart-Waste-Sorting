@@ -1,33 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-============================================================
- upload_server.py —— 接收 ESP32-CAM 发来的照片
-============================================================
-
-作用：
-    ESP32-CAM 拍完照 -> HTTP POST -> 本脚本存盘
-                                   └-> (可选) 再传到华为云 OBS
-
-为什么用 Python 标准库写：
-    零依赖。装好 Python 直接 `python upload_server.py` 就能跑，
-    不用 pip install 任何东西。
-
-------------------------------------------------------------
-用法：
-    1. 电脑连上和 ESP32 同一个手机热点（REDMI K80 Pro）
-    2. 双击运行，或者在命令行执行：
-           python upload_server.py
-    3. 脚本会打印出本机 IP 和要填进 Arduino 代码的地址
-    4. 浏览器打开 http://127.0.0.1:8080 可以看到收到的照片列表
-
-------------------------------------------------------------
-⚠️ Windows 防火墙：
-    第一次运行会弹出"是否允许 Python 访问网络"，**必须勾选
-    "专用网络"并点允许**，否则 ESP32 连不上这个服务。
-    如果当时点了取消：控制面板 -> Windows Defender 防火墙 ->
-    允许应用通过防火墙 -> 找到 Python 勾上。
-============================================================
+接收 ESP32-CAM 相机照片：HTTP POST 存到 received_photos/，可选再上传华为云 OBS。
+运行：python upload_server.py，监听 0.0.0.0:8080，浏览器打开 http://127.0.0.1:8080 看列表。
+依赖标准库；OBS 功能需 pip install esdk-obs-python，密钥写在 config_local.py。
+首次运行要在 Windows 防火墙允许 Python 访问专用网络，否则 ESP32 连不上。
 """
 
 import os
@@ -37,36 +14,27 @@ import socket
 import html
 import subprocess
 from datetime import datetime
-# ThreadingHTTPServer 是 Python 3.7+ 的多线程版本。
-# 原来的单线程 HTTPServer 只要有一条连接卡住（浏览器保持连接、
-# 或者客户端声明了 Content-Length 却没发完），整个服务就不再响应
-# 新请求了 —— 表现就是浏览器突然打不开页面，但端口还在监听。
+# 用多线程版本：单线程时一条卡住的连接会让整个服务不再响应新请求。
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# ============================================================
 # 配置
-# ============================================================
 PORT = 8080
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SAVE_DIR = os.path.join(BASE_DIR, "received_photos")
 
-# ---------- 可选：上传到华为云 OBS ----------
-# 先按 False 跑通"ESP32 -> 电脑"，确认没问题后再开
+# 可选：上传到华为云 OBS。先保持 False 跑通 ESP32 -> 电脑，确认后再开。
 OBS_ENABLED = False
 
-# 下面这些是占位值。真实的 AK/SK 不要写在这里 —— 这个文件是要提交到
-# git 的，写进去就等于把华为云密钥公开了。
-# 正确做法：把 PC_Server/config_local.py.example 复制成 config_local.py，
-#          在那边填真实值。config_local.py 已在 .gitignore 里，不会入库。
+# 占位值。真实 AK/SK 写在 config_local.py（由 config_local.py.example 复制而来，
+# 已在 .gitignore 中），不要写进本文件，否则等于公开仓库里的密钥。
 OBS_AK       = "你的 AccessKeyId"
 OBS_SK       = "你的 SecretAccessKey"
 OBS_ENDPOINT = "obs.cn-north-4.myhuaweicloud.com"   # 按你桶所在的区域改
 OBS_BUCKET   = "trash-photos"                       # 你的桶名
 OBS_PREFIX   = "photos/"                            # 桶里的目录前缀
 
-# 如果存在 config_local.py，就用它里面的值覆盖上面的占位值。
-# 运行脚本时 Python 会把脚本所在目录加进 sys.path，所以直接 import 就行。
+# 存在 config_local.py 时用它的值覆盖上面的占位值（脚本目录在 sys.path 中）。
 try:
     import config_local as _local
 
@@ -91,17 +59,9 @@ except ImportError:
 _obs_client = None
 
 
-# ============================================================
 # 工具函数
-# ============================================================
 def get_lan_ip():
-    """拿到本机在局域网里的 IP（也就是 ESP32 要连的那个地址）。
-
-    用连一个外网 UDP 地址的方式问操作系统"你会从哪个网卡出去"，
-    不会真的发包。电脑同时连着 WiFi 和热点时，这个方法拿到的是
-    默认路由那块网卡，**不一定是你想要的那个**，所以下面还会把
-    所有网卡的 IP 都列出来。
-    """
+    """取本机默认路由网卡的 IPv4（ESP32 要连的地址）；多网卡时未必是热点那块。"""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
@@ -129,12 +89,7 @@ def list_all_ips():
 
 
 def windows_adapters():
-    """Windows 专用：解析 ipconfig，返回 [(网卡名, IPv4), ...]。
-
-    只列 IP 不显示是哪块网卡的话，电脑同时连着校园网和手机热点时
-    很容易填错（比如把 10.103.x.x 的校园网地址当成热点地址）。
-    把这个列表打出来就一目了然了。
-    """
+    """Windows 专用：解析 ipconfig，返回 [(网卡名, IPv4), ...]，便于区分多块网卡。"""
     result = []
     try:
         out = subprocess.run(
@@ -196,16 +151,13 @@ def obs_upload(local_path, object_name):
         return None
 
 
-# ============================================================
 # HTTP 处理
-# ============================================================
 class UploadHandler(BaseHTTPRequestHandler):
 
-    # 每条连接最多等 20 秒。没有这个的话，只要有一个客户端连上来
-    # 却迟迟不发完整请求，read() 就会永久阻塞，把服务拖死。
+    # 单条连接最多等 20 秒，避免客户端迟迟不发完请求把 read() 永久阻塞。
     timeout = 20
 
-    # ---------- ESP32 上传照片走这里 ----------
+    # ESP32 上传照片：POST body 为原始 JPEG 字节，长度由 Content-Length 给出。
     def do_POST(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -241,7 +193,7 @@ class UploadHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    # ---------- 浏览器打开首页看照片列表 ----------
+    # 浏览器看图：首页为照片列表，/photo/<文件名> 返回单张 JPEG。
     def do_GET(self):
         files = sorted(
             [f for f in os.listdir(SAVE_DIR) if f.lower().endswith(".jpg")],
@@ -276,8 +228,7 @@ class UploadHandler(BaseHTTPRequestHandler):
 
         page = (
             "<!doctype html><html><head><meta charset='utf-8'>"
-            # 每 4 秒自动刷新一次，拍完照页面上自己就会多出来，
-            # 不用手动按 F5
+            # 每 4 秒自动刷新，新照片不用手动 F5。
             "<meta http-equiv='refresh' content='4'>"
             "<title>ESP32-CAM 收到的照片</title></head>"
             "<body style='font-family:sans-serif;background:#fafafa'>"
@@ -290,27 +241,21 @@ class UploadHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))
-        # 【关键】照片列表页绝对不能缓存。
-        # 不然浏览器会一直显示上一次打开时的内容，表现就是
-        # "拍了 A 不显示，拍了 B 才显示 A"——永远慢一拍。
+        # 列表页必须禁用缓存，否则浏览器会一直显示旧内容，永远慢一拍。
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
         self.end_headers()
         self.wfile.write(page)
 
-    # 关掉默认的每条请求日志，我们自己打印更清爽的
+    # 关闭 BaseHTTPRequestHandler 的默认请求日志，只保留自己打印的。
     def log_message(self, fmt, *args):
         pass
 
 
-# ============================================================
 # 主程序
-# ============================================================
 def main():
-    # Windows 控制台默认是 GBK，遇到编码不了的字符会直接抛
-    # UnicodeEncodeError 把程序弄崩。这里把错误策略改成 replace，
-    # 最差也就是显示成问号，不会崩。
+    # Windows 控制台默认 GBK，编码出错会抛 UnicodeEncodeError，改为 replace 只显示问号。
     try:
         sys.stdout.reconfigure(errors="replace")
         sys.stderr.reconfigure(errors="replace")
@@ -319,7 +264,7 @@ def main():
 
     os.makedirs(SAVE_DIR, exist_ok=True)
 
-    # 优先用 ipconfig 解析出来的"网卡名 + IP"，看得最清楚
+    # 优先打印 ipconfig 解析出的「网卡名 + IP」，便于定位热点网卡。
     adapters = windows_adapters() if os.name == "nt" else []
 
     print("=" * 64)
@@ -367,7 +312,6 @@ def main():
         print("     要么 pip install esdk-obs-python，要么先把它设回 False。")
         sys.exit(1)
 
-    # 用多线程版本：一个请求卡住不会把整个服务拖死。
     # daemon_threads = True 让 Ctrl+C 能立刻退出，不用等线程结束。
     server = ThreadingHTTPServer(("0.0.0.0", PORT), UploadHandler)
     server.daemon_threads = True
